@@ -94,11 +94,11 @@ this and key up for a few seconds, two or three times.
 ./ic9700-diag terminal --only-radio 192.168.1.50 --seconds 120
 ```
 
-**Step 3: reflector, listen only.** Links to XRF030 C (or the one you choose)
+**Step 3: reflector, listen only.** Links to XRF757 A (or the one you choose)
 and logs who is talking.
 
 ```sh
-./ic9700-diag reflector --reflector XRF030 --module C --seconds 300
+./ic9700-diag reflector --reflector XRF757 --module A --seconds 300
 ```
 
 **Step 4: everything at once.** Logs in to the radio, acts as its gateway, and
@@ -106,7 +106,7 @@ links the reflector. Reflector audio is sent to the radio, so you should hear
 it from the IC-9700.
 
 ```sh
-./ic9700-diag all --radio-ip 192.168.1.50 --user morgan --reflector XRF030 --module C --seconds 300
+./ic9700-diag all --radio-ip 192.168.1.50 --user morgan --reflector XRF757 --module A --seconds 300
 ```
 
 Each run ends with a PASS/FAIL checklist and the path of its log folder

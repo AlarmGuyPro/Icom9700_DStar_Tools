@@ -89,7 +89,7 @@ enum Cmd {
         #[arg(
             long,
             value_delimiter = ',',
-            default_value = "XRF030,XRF757,XRF012,XRF002,XRF310,XLX307,XLX049,XLX020,XLX299,XLX262,XLX230,XLX000"
+            default_value = "XRF757,XRF002,XRF030,XRF012,XRF310,XRF001,XRF005,XRF021,XRF033,XRF038,XRF073,XRF262"
         )]
         reflectors: Vec<String>,
         /// Module to ask for.
@@ -156,11 +156,11 @@ pub struct TerminalArgs {
 
 #[derive(Args, Clone)]
 pub struct ReflectorArgs {
-    /// Reflector to link, such as XRF030 or XLX307.
-    #[arg(long, default_value = "XRF030")]
+    /// Reflector to link, such as XRF757 or XRF002.
+    #[arg(long, default_value = "XRF757")]
     pub reflector: String,
     /// Reflector module letter.
-    #[arg(long, default_value = "C")]
+    #[arg(long, default_value = "A")]
     pub module: char,
     /// Reflector host name or IP. Looked up in the Pi-Star DExtra host list when not given.
     #[arg(long)]
