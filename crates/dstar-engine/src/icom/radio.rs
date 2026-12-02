@@ -19,7 +19,7 @@ use crate::net::local_ipv4_toward;
 pub const DEFAULT_CONTROL_PORT: u16 = 50001;
 const TOKEN_RENEWAL: Duration = Duration::from_secs(60);
 const CIV_WATCHDOG: Duration = Duration::from_secs(2);
-const CIV_OPEN_RETRY: Duration = Duration::from_millis(500);
+const CIV_OPEN_RETRY: Duration = Duration::from_secs(2);
 const STATS_PERIOD: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
@@ -67,7 +67,9 @@ pub enum RadioEvent {
         civ: u16,
         audio: u16,
     },
-    /// CI-V data has started flowing.
+    /// The CI-V stream is open and commands can be sent. The radio only
+    /// sends CI-V data in reply to commands (or as transceive broadcasts),
+    /// so this fires before any data arrives.
     CivReady,
     /// One CI-V frame addressed to us (or broadcast).
     Civ(Frame),
@@ -145,6 +147,7 @@ pub async fn connect(cfg: RadioConfig, capture: Capture) -> std::io::Result<Radi
         last_token: now,
         civ_seq_b: 0,
         civ_flowing: false,
+        civ_open_announced: false,
         civ_last_rx: None,
         civ_last_open: None,
         audio_datagrams: 0,
@@ -186,6 +189,7 @@ struct Driver {
     last_token: Instant,
     civ_seq_b: u16,
     civ_flowing: bool,
+    civ_open_announced: bool,
     civ_last_rx: Option<Instant>,
     civ_last_open: Option<Instant>,
     audio_datagrams: u64,
@@ -286,10 +290,10 @@ impl Driver {
             let mut out = vec![];
             self.civ_core.tick(now, &mut out);
             self.send(Which::Civ, out).await;
-            // Keep asking for CI-V data until it flows, and again if it stops.
+            // If replies stop (or never start), ask the radio to open CI-V again.
             let stale = self
                 .civ_last_rx
-                .map_or(true, |t| now.duration_since(t) > CIV_WATCHDOG);
+                .is_none_or(|t| now.duration_since(t) > CIV_WATCHDOG);
             let due = self
                 .civ_last_open
                 .is_some_and(|t| now.duration_since(t) >= CIV_OPEN_RETRY);
@@ -533,7 +537,13 @@ impl Driver {
         let what = self.civ_core.on_datagram(d, now, &mut out);
         self.send(Which::Civ, out).await;
         match what {
-            Common::IAmReady => self.send_open_close(true).await,
+            Common::IAmReady => {
+                self.send_open_close(true).await;
+                if !self.civ_open_announced {
+                    self.civ_open_announced = true;
+                    self.emit(RadioEvent::CivReady).await;
+                }
+            }
             Common::Disconnected => {
                 self.civ_flowing = false;
                 self.emit(RadioEvent::Error("radio closed the CI-V stream".into()))
@@ -549,10 +559,7 @@ impl Driver {
                     return;
                 }
                 self.civ_last_rx = Some(now);
-                if !self.civ_flowing {
-                    self.civ_flowing = true;
-                    self.emit(RadioEvent::CivReady).await;
-                }
+                self.civ_flowing = true;
                 for f in civ::split_frames(&d[CIV_HEADER_SIZE..]) {
                     if f.to == civ::CONTROLLER || f.to == 0x00 {
                         self.emit(RadioEvent::Civ(f)).await;

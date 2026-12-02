@@ -186,7 +186,7 @@ async fn run(
                 for ev in tracker.tick(now) {
                     let _ = events.send(DExtraEvent::Stream(ev)).await;
                 }
-                if !linked && last_link_try.map_or(true, |t| now.duration_since(t) >= LINK_RETRY) {
+                if !linked && last_link_try.is_none_or(|t| now.duration_since(t) >= LINK_RETRY) {
                     last_link_try = Some(now);
                     send(link_packet(&cfg, cfg.module)).await;
                 }

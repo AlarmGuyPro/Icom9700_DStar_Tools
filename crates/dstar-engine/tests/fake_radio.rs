@@ -71,10 +71,9 @@ async fn fake_radio(control: UdpSocket, civ_sock: UdpSocket) {
                 match (n, h.typ) {
                     (CONTROL_SIZE, T_ARE_YOU_THERE) => out.push(reply(CONTROL_SIZE, T_I_AM_HERE, h.sent_id)),
                     (CONTROL_SIZE, T_ARE_YOU_READY) => out.push(reply(CONTROL_SIZE, T_ARE_YOU_READY, h.sent_id)),
-                    (OPENCLOSE_SIZE, _) if d[0x15] == 0x04 => {
-                        // Data starts flowing: announce the frequency.
-                        out.push(civ_packet(civ_client_id, &civ::encode(0x00, 0xA2, &[0x00, 0, 0, 0x67, 0x45, 0x01])));
-                    }
+                    // Like the real radio, opening CI-V sends nothing back:
+                    // data only comes in reply to a command.
+                    (OPENCLOSE_SIZE, _) => {}
                     (len, _) if len > CIV_HEADER_SIZE && d[0x10] == 0xC1 => {
                         let frames = civ::split_frames(&d[CIV_HEADER_SIZE..]);
                         assert_eq!(frames[0].to, 0xA2);
@@ -142,7 +141,7 @@ async fn logs_in_and_talks_civ() {
                 RadioEvent::Civ(f) => {
                     if let Reply::FrequencyHz(hz) = civ::interpret(&f.body) {
                         freqs.push(hz);
-                        if freqs.len() == 2 {
+                        if freqs.len() == 1 {
                             break;
                         }
                     }
@@ -155,6 +154,6 @@ async fn logs_in_and_talks_civ() {
     .await;
     assert!(result.is_ok(), "timed out; got {seen:?}");
     assert_eq!(seen, vec!["reachable", "login", "info", "ports", "civ"]);
-    assert_eq!(freqs, vec![145_670_000, 123_450_000]);
+    assert_eq!(freqs, vec![123_450_000]);
     radio.shutdown().await;
 }

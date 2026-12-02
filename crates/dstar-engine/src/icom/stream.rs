@@ -198,7 +198,7 @@ impl StreamCore {
         if !self.here {
             if self
                 .last_ayt
-                .map_or(true, |t| now.duration_since(t) >= ARE_YOU_THERE_PERIOD)
+                .is_none_or(|t| now.duration_since(t) >= ARE_YOU_THERE_PERIOD)
             {
                 self.last_ayt = Some(now);
                 out.push(self.control(T_ARE_YOU_THERE, 0));
@@ -207,7 +207,7 @@ impl StreamCore {
         }
         if self
             .last_ping
-            .map_or(true, |t| now.duration_since(t) >= PING_PERIOD)
+            .is_none_or(|t| now.duration_since(t) >= PING_PERIOD)
         {
             self.last_ping = Some(now);
             self.ping_sent_at = Some(now);

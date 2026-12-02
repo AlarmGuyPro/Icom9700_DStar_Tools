@@ -333,11 +333,14 @@ fn on_radio_event(s: &Session, ev: RadioEvent, civ_addr: &mut u8) -> RadioStep {
             r.civ_flowing = Some(false);
         }
         RadioEvent::CivReady => {
-            info!("CI-V data is flowing over the LAN");
-            r.civ_flowing = Some(true);
+            info!("CI-V stream open, sending commands");
             return RadioStep::CivReady;
         }
         RadioEvent::Civ(frame) => {
+            if r.civ_flowing != Some(true) {
+                info!("CI-V replies are coming back over the LAN");
+                r.civ_flowing = Some(true);
+            }
             r.radio_state.civ_replies += 1;
             debug!(
                 "CI-V from {:02X}: {}",
