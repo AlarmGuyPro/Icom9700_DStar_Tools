@@ -29,6 +29,8 @@ use crate::streams::StreamEvent;
 
 const POLL_PERIOD: Duration = Duration::from_secs(2);
 const HEARD_KEEP: usize = 200;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone)]
 pub struct RadioSettings {
@@ -181,6 +183,9 @@ struct State {
     /// The radio's mode before we changed it.
     original_mode: Option<RadioMode>,
     mode_seen: bool,
+    /// When the current connection attempt started, until it logs in.
+    connect_started: Option<Instant>,
+    reachable: bool,
     g3: Option<G3Handle>,
     g3_events: Option<mpsc::Receiver<G3Event>>,
     refl: Option<DExtraHandle>,
@@ -211,6 +216,8 @@ impl State {
         self.set_dv = s.set_dv;
         self.original_mode = s.restore_mode;
         self.mode_seen = false;
+        self.connect_started = Some(Instant::now());
+        self.reachable = false;
         self.ask_freq = true;
         self.civ_rejected = 0;
         self.civ_addr = civ::IC9700_DEFAULT;
@@ -349,10 +356,14 @@ impl State {
         self.dirty = true;
         let st = &mut self.status.radio;
         match ev {
-            RadioEvent::Reachable => st.detail = Some("radio answered, logging in".into()),
+            RadioEvent::Reachable => {
+                self.reachable = true;
+                st.detail = Some("the radio answered; logging in".into());
+            }
             RadioEvent::LoginOk { .. } => {
                 st.state = "connected".into();
                 st.detail = None;
+                self.connect_started = None;
             }
             RadioEvent::LoginFailed(why) => {
                 st.state = "failed".into();
@@ -421,6 +432,34 @@ impl State {
                 self.radio = None;
                 self.radio_events = None;
             }
+        }
+    }
+
+    /// Turns a connection that is getting nowhere into a clear error. The
+    /// attempt carries on in the background and recovers if the radio
+    /// answers later.
+    fn check_connect_timeout(&mut self) {
+        let Some(t) = self.connect_started else {
+            return;
+        };
+        let st = &mut self.status.radio;
+        if st.state != "connecting" {
+            return;
+        }
+        let ip = st.ip.clone().unwrap_or_default();
+        if !self.reachable && t.elapsed() > CONNECT_TIMEOUT {
+            st.state = "failed".into();
+            st.detail = Some(format!(
+                "no answer from the radio at {ip} (UDP 50001). Check the IP address, that Network Control is ON, and that this computer's firewall allows the app. Still trying."
+            ));
+            self.dirty = true;
+        } else if self.reachable && t.elapsed() > LOGIN_TIMEOUT {
+            st.state = "failed".into();
+            st.detail = Some(
+                "the radio answered but the login didn't finish. Check the network user name and password, and close any other program using the radio over the network. Still trying."
+                    .into(),
+            );
+            self.dirty = true;
         }
     }
 
@@ -616,6 +655,8 @@ async fn run(
         set_dv: false,
         original_mode: None,
         mode_seen: false,
+        connect_started: None,
+        reachable: false,
         g3: None,
         g3_events: None,
         refl: None,
@@ -677,7 +718,10 @@ async fn run(
             }
             _ = pace.tick() => st.pace().await,
             _ = poll.tick() => st.poll_radio().await,
-            _ = heartbeat.tick() => st.dirty = true,
+            _ = heartbeat.tick() => {
+                st.check_connect_timeout();
+                st.dirty = true;
+            }
         }
         if st.dirty {
             st.dirty = false;
