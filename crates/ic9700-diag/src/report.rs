@@ -52,6 +52,7 @@ pub struct Report {
     pub terminal_presence: Vec<String>,
     pub terminal_config_requests: Vec<String>,
     pub terminal_unknown_packets: u64,
+    pub terminal_packets_from_anyone: u64,
 
     pub reflector: Option<String>,
     pub reflector_linked: Option<bool>,
@@ -105,6 +106,7 @@ impl Report {
             terminal_presence: vec![],
             terminal_config_requests: vec![],
             terminal_unknown_packets: 0,
+            terminal_packets_from_anyone: 0,
             reflector: None,
             reflector_linked: None,
             frames_forwarded_to_radio: 0,

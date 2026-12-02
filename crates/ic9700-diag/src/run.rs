@@ -148,6 +148,7 @@ async fn start_terminal(
         advertise_ip: advertise,
         gateway_call: t.callsign.clone(),
         radio_ip: only,
+        sniff_ports: t.sniff_ports.clone(),
     };
     let r = g3::start(cfg, s.capture.clone()).await;
     s.report.lock().unwrap().terminal_listening = Some(r.is_ok());
@@ -205,6 +206,10 @@ async fn event_loop(s: &Session, mut p: Parts) -> anyhow::Result<()> {
     let deadline =
         (p.seconds > 0).then(|| tokio::time::Instant::now() + Duration::from_secs(p.seconds));
     let mut poll = tokio::time::interval(POLL_PERIOD);
+    let mut hint = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(30),
+        Duration::from_secs(30),
+    );
     let mut civ_addr = civ::IC9700_DEFAULT;
     let mut civ_ready = false;
     let mut closed = false;
@@ -257,6 +262,13 @@ async fn event_loop(s: &Session, mut p: Parts) -> anyhow::Result<()> {
                 let radio = &p.radio.as_ref().unwrap().0;
                 for body in [&[civ::CMD_READ_FREQ][..], &[civ::CMD_READ_MODE], &civ::CMD_S_METER, &civ::CMD_TX_STATUS] {
                     radio.send_civ(civ_addr, body).await;
+                }
+            }
+
+            _ = hint.tick(), if p.g3.is_some() => {
+                let r = s.report.lock().unwrap();
+                if r.terminal_packets_from_anyone == 0 {
+                    warn!("nothing has reached the gateway ports yet. Check the radio is in Terminal Mode (FROM shows \"Terminal Mode (Int)\"), its gateway server is this PC's address, and key up with TO set to a /callsign route");
                 }
             }
 
@@ -417,6 +429,7 @@ fn on_radio_event(s: &Session, ev: RadioEvent, civ_addr: &mut u8) -> RadioStep {
 
 fn on_g3_event(s: &Session, ev: G3Event) {
     let mut r = s.report.lock().unwrap();
+    r.terminal_packets_from_anyone += 1;
     match ev {
         G3Event::Presence {
             from,
@@ -459,7 +472,7 @@ fn on_g3_event(s: &Session, ev: G3Event) {
             info!("unrecognised {len}-byte packet on UDP {port} from {from}: {hex}");
         }
         G3Event::Ignored { port, from } => {
-            debug!("ignored packet on UDP {port} from {from} (not the radio)");
+            info!("ignored a packet on UDP {port} from {from} (not the radio's address)");
         }
     }
 }

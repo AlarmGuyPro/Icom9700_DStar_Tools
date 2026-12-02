@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, Mutex};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::capture::{Capture, Dir};
 use crate::dstar::{Dsvt, DsvtVoice};
@@ -43,6 +43,9 @@ pub struct G3Config {
     pub gateway_call: String,
     /// Only answer this radio, if set.
     pub radio_ip: Option<Ipv4Addr>,
+    /// Extra UDP ports to listen on and log anything that arrives, from
+    /// anyone. Diagnostic only: helps spot a radio using other ports.
+    pub sniff_ports: Vec<u16>,
 }
 
 #[derive(Debug, Clone)]
@@ -124,6 +127,15 @@ pub async fn start(
     info!(bind = %cfg.bind_ip, advertise = %cfg.advertise_ip, "terminal endpoint listening on UDP 12345, 12346, 40000");
 
     let (tx, rx) = mpsc::channel(1024);
+    for &port in &cfg.sniff_ports {
+        match UdpSocket::bind((cfg.bind_ip, port)).await {
+            Ok(sock) => {
+                info!("also listening on UDP {port} to log anything that arrives");
+                tokio::spawn(sniff(sock, port, capture.clone(), tx.clone()));
+            }
+            Err(e) => warn!("could not listen on extra UDP port {port}: {e}"),
+        }
+    }
     let handle = G3Handle {
         dv: dv.clone(),
         radio: Arc::new(Mutex::new(cfg.radio_ip)),
@@ -137,6 +149,24 @@ pub async fn start(
     };
     tokio::spawn(server.run(presence, config, dv));
     Ok((handle, rx))
+}
+
+async fn sniff(sock: UdpSocket, port: u16, capture: Capture, events: mpsc::Sender<G3Event>) {
+    let mut buf = [0u8; 2048];
+    loop {
+        let Ok((n, from)) = sock.recv_from(&mut buf).await else {
+            continue;
+        };
+        capture.record(&format!("sniff-{port}"), Dir::Rx, from, &buf[..n]);
+        let _ = events
+            .send(G3Event::Unknown {
+                port,
+                from,
+                len: n,
+                hex: hex::encode(&buf[..n.min(64)]),
+            })
+            .await;
+    }
 }
 
 struct Server {
@@ -372,6 +402,7 @@ mod tests {
             advertise_ip: Ipv4Addr::LOCALHOST,
             gateway_call: "KQ4WLR".into(),
             radio_ip: None,
+            sniff_ports: vec![],
         };
         let Ok((_h, mut events)) = start(cfg, Capture::disabled()).await else {
             eprintln!("ports busy, skipping");
