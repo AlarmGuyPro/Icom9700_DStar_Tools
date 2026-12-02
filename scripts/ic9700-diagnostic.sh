@@ -1,0 +1,28 @@
+#!/bin/sh
+# Menu for ic9700-diag. Keep this file next to ic9700-diag and run it from a terminal.
+cd "$(dirname "$0")" || exit 1
+chmod +x ./ic9700-diag 2>/dev/null
+[ -f settings.sh ] && . ./settings.sh
+[ -z "$RADIO_IP" ] && printf 'Radio IP address (for example 192.168.1.50): ' && read -r RADIO_IP
+[ -z "$ICOM_USER" ] && printf 'Radio network user name: ' && read -r ICOM_USER
+printf 'RADIO_IP=%s\nICOM_USER=%s\n' "$RADIO_IP" "$ICOM_USER" > settings.sh
+printf 'Radio network password (not saved): '
+stty -echo 2>/dev/null; read -r ICOM_PASSWORD; stty echo 2>/dev/null; echo
+export ICOM_PASSWORD
+while true; do
+  echo
+  echo "===== IC-9700 diagnostic  (radio $RADIO_IP, user $ICOM_USER) ====="
+  echo "  1  Radio link: log in over the network and read the radio (30 seconds)"
+  echo "  2  Terminal Mode: key up a few times while this runs (2 minutes)"
+  echo "  3  Reflector: listen to XRF030 C (5 minutes)"
+  echo "  4  Everything together, reflector audio plays on the radio (5 minutes)"
+  echo "  5  Quit"
+  printf 'Pick a number: '; read -r choice
+  case "$choice" in
+    1) ./ic9700-diag radio --radio-ip "$RADIO_IP" --user "$ICOM_USER" --set-dv ;;
+    2) ./ic9700-diag terminal --only-radio "$RADIO_IP" --seconds 120 ;;
+    3) ./ic9700-diag reflector --reflector XRF030 --module C --seconds 300 ;;
+    4) ./ic9700-diag all --radio-ip "$RADIO_IP" --user "$ICOM_USER" --set-dv --reflector XRF030 --module C --seconds 300 ;;
+    5) exit 0 ;;
+  esac
+done

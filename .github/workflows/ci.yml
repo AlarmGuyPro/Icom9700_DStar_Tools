@@ -47,5 +47,7 @@ jobs:
           name: ${{ matrix.artifact }}
           path: |
             target/release/${{ matrix.exe }}
+            scripts/IC9700-Diagnostic.bat
+            scripts/ic9700-diagnostic.sh
             README.md
             LICENSE

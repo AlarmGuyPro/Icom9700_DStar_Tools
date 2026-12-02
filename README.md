@@ -58,6 +58,14 @@ To build it yourself instead, install Rust from <https://rustup.rs> and run
 
 ## Running the diagnostic
 
+**The easy way:** put the menu script next to the program and run it. On
+Windows, double-click `IC9700-Diagnostic.bat`. On macOS or Linux, run
+`./ic9700-diagnostic.sh` in a terminal. It asks for the radio's IP address,
+network user name and password, then offers steps 1 to 4 below as a menu. The
+password is never saved.
+
+**By hand:**
+
 Open a terminal (Command Prompt or PowerShell on Windows) in the folder with
 the program. Set the network password once so it doesn't end up in your shell
 history:
