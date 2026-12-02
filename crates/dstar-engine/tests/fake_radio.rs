@@ -31,6 +31,8 @@ async fn fake_radio(control: UdpSocket, civ_sock: UdpSocket) {
                     (CONTROL_SIZE, T_ARE_YOU_THERE) => vec![reply(CONTROL_SIZE, T_I_AM_HERE, h.sent_id)],
                     (CONTROL_SIZE, T_ARE_YOU_READY) => vec![reply(CONTROL_SIZE, T_ARE_YOU_READY, h.sent_id)],
                     (LOGIN_SIZE, _) => {
+                        // A real IC-9700 ignores a tracked packet with seq 0.
+                        assert_ne!(h.seq, 0, "login must not use seq 0");
                         assert_eq!(&d[0x40..0x40 + 6], passcode("morgan").as_slice());
                         assert_eq!(&d[0x50..0x50 + 6], passcode("secret").as_slice());
                         let mut r = reply(LOGIN_RESPONSE_SIZE, 0, h.sent_id);

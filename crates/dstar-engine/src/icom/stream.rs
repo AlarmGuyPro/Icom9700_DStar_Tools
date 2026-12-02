@@ -69,7 +69,10 @@ impl StreamCore {
             remote_id: 0,
             here: false,
             stats: StreamStats::default(),
-            send_seq: 0,
+            // Tracked packets start at 1, as in wfview. The IC-9700 treats a
+            // tracked packet with seq 0 as a wrap-around and never answers it
+            // (seen on a real radio: login sent as seq 0 got no reply).
+            send_seq: 1,
             tx_buf: VecDeque::new(),
             ping_seq: 0,
             ping_sent_at: None,
@@ -240,6 +243,15 @@ mod tests {
     }
 
     #[test]
+    fn first_tracked_packet_is_seq_1() {
+        let (mut c, now) = core();
+        let p = c.track(c.blank(0x20), now);
+        assert_eq!(head(&p).unwrap().seq, 1);
+        let p = c.track(c.blank(0x20), now);
+        assert_eq!(head(&p).unwrap().seq, 2);
+    }
+
+    #[test]
     fn handshake_then_keepalives() {
         let (mut c, now) = core();
         let mut out = vec![];
@@ -275,7 +287,7 @@ mod tests {
 
         out.clear();
         let sent = c.track(c.blank(0x20), now);
-        let req = new_packet(CONTROL_SIZE, T_RETRANSMIT, 0, 1, c.my_id);
+        let req = new_packet(CONTROL_SIZE, T_RETRANSMIT, 1, 1, c.my_id);
         c.on_datagram(&req, now, &mut out);
         assert_eq!(out, vec![sent]);
     }
