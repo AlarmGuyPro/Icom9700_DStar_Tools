@@ -33,3 +33,11 @@ pub mod service;
 pub mod streams;
 
 pub use callsign::Callsign;
+
+/// Upper-case hex with spaces between bytes, for logs.
+pub fn hexfmt(b: &[u8]) -> String {
+    b.iter()
+        .map(|x| format!("{x:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}

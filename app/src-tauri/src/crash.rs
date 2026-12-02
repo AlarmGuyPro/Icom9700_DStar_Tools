@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-fn log_path() -> PathBuf {
+pub fn log_path() -> PathBuf {
     let beside_exe = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("startup.log")));

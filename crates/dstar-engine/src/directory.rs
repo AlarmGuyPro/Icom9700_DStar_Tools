@@ -19,7 +19,6 @@ use tracing::{info, warn};
 
 use crate::hosts::{
     HostBook, BUNDLED_DEXTRA, BUNDLED_DPLUS, PISTAR_DEXTRA_URL, PISTAR_DPLUS_URL, PISTAR_XLX_URL,
-    XLX_API_URL,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,12 +69,6 @@ pub const SOURCES: &[Source] = &[
         id: "pistar-xlx",
         label: "Pi-Star XLX list",
         url: PISTAR_XLX_URL,
-        protocol: Protocol::DExtra,
-    },
-    Source {
-        id: "xlx-directory",
-        label: "XLX directory",
-        url: XLX_API_URL,
         protocol: Protocol::DExtra,
     },
 ];

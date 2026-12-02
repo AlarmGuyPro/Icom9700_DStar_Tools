@@ -8,7 +8,7 @@ use dstar_engine::service::RadioMode;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-const FILE: &str = "settings.json";
+pub const FILE: &str = "settings.json";
 const KEYRING_SERVICE: &str = "io.github.alarmguypro.ic9700dstar";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

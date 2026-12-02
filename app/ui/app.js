@@ -22,13 +22,23 @@ let directory = { reflectors: [], sources: [] };
 let selected = null; // { name, module }
 
 // ---------- tabs ----------
-document.querySelectorAll(".tab").forEach((b) => {
-  b.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === b));
-    document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "tab-" + b.dataset.tab));
-    if (b.dataset.tab === "debug") refreshLog();
-  });
+function showTab(name) {
+  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
+  document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+  if (name === "debug") refreshLog();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-goto]");
+  if (a) { e.preventDefault(); showTab(a.dataset.goto); }
 });
+
+// Per-viewer conveniences only; the app works without them.
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
+};
 
 // ---------- helpers ----------
 function fmtTime(ms) {
@@ -88,7 +98,12 @@ function renderNow() {
   $("now-suffix").textContent = cur.suffix ? "/" + cur.suffix : "";
   $("now-text").textContent = cur.text || "";
   const via = cur.rpt1 && cur.rpt1 !== cur.callsign ? "via " + cur.rpt1 : "";
-  $("now-meta").textContent = [via, cur.active ? "" : fmtLen(cur.duration_ms)].filter(Boolean).join(" · ");
+  const len = cur.active ? fmtLen(Date.now() - cur.started_unix_ms) : fmtLen(cur.duration_ms);
+  $("now-meta").textContent = [via, len, "click the callsign to look it up on QRZ"].filter(Boolean).join(" · ");
+}
+function lossBadge(p) {
+  const k = p < 2 ? "ok" : p < 6 ? "warn" : "bad";
+  return `<span class="loss ${k}">${p.toFixed(1)}%</span>`;
 }
 function renderHeard() {
   const rows = heard
@@ -99,33 +114,80 @@ function renderHeard() {
       <td>${callLink(h.callsign)}${h.source === "radio" ? ' <span class="muted small">(you)</span>' : ""}</td>
       <td>${esc(h.text || "")}</td>
       <td>${h.active ? "talking" : esc(fmtLen(h.duration_ms))}</td>
-      <td>${h.active ? "" : h.loss_percent.toFixed(1) + "%"}</td></tr>`);
+      <td>${h.active ? "" : lossBadge(h.loss_percent)}</td></tr>`);
   $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="5" class="muted">Nothing yet.</td></tr>';
   $("health-body").innerHTML = heard
     .filter((h) => !h.active)
     .slice(0, 60)
     .map((h) => `<tr><td>${esc(fmtTime(h.started_unix_ms))}</td><td>${esc(h.source)}</td><td>${esc(h.callsign)}</td>
-      <td>${h.frames}</td><td>${h.loss_percent.toFixed(1)}%</td><td>${h.jitter_ms.toFixed(1)} ms</td></tr>`)
+      <td>${h.frames}</td><td>${lossBadge(h.loss_percent)}</td><td>${h.jitter_ms.toFixed(1)} ms</td></tr>`)
     .join("");
   renderNow();
 }
-setInterval(renderNow, 5000);
+setInterval(() => { renderNow(); renderChips(); }, 1000);
 
 // ---------- status ----------
-function pill(el, text, kind) {
-  el.textContent = text;
-  el.className = "pill" + (kind ? " " + kind : "");
-}
 function row(k, v) {
   return `<tr><td>${esc(k)}</td><td>${esc(v ?? "—")}</td></tr>`;
+}
+function chip(id, kind, value) {
+  const el = $(id);
+  el.className = "chip" + (kind ? " " + kind : "");
+  el.querySelector(".v").textContent = value;
+  el.title = value;
+}
+function termText(t) {
+  return t === true ? "on" : t === false ? "off (the radio still reports a frequency)" : "not known yet";
+}
+let termDismissed = false;
+function renderChips() {
+  if (!status) return;
+  const r = status.radio, f = status.reflector;
+  const radioOn = r.state === "connected";
+  chip("chip-radio",
+    radioOn ? "ok" : r.state === "connecting" ? "warn" : r.state === "failed" ? "bad" : "",
+    radioOn ? "Connected" + (r.mode ? " · " + r.mode : "") : r.state === "connecting" ? "Connecting…" : r.state === "failed" ? "Problem, see below" : "Not connected");
+  const t = r.terminal_mode;
+  chip("chip-term",
+    !radioOn ? "" : t === true ? "ok" : t === false ? "bad" : "warn",
+    !radioOn ? "—" : t === true ? "On" : t === false ? "Off, see below" : "Checking…");
+  const since = f.linked_since_unix ? fmtLen(Date.now() - f.linked_since_unix * 1000) : "";
+  chip("chip-refl",
+    f.state === "linked" ? "ok" : f.state === "linking" ? "warn" : f.state === "failed" ? "bad" : "",
+    f.name && f.state !== "unlinked" ? `${f.name} ${f.module}` + (f.state === "linked" ? (since ? " · " + since : "") : f.state === "linking" ? " · linking…" : " · failed") : "Not linked");
+  const talking = heard.some((h) => h.active && h.source === "reflector");
+  const last = heard.find((h) => !h.active && h.source === "reflector");
+  let ak = "", av = "—";
+  if (radioOn && f.state === "linked") {
+    if (talking) { ak = "ok"; av = "Playing"; }
+    else if (last && last.loss_percent >= 6) { ak = "warn"; av = `Choppy last time (${last.loss_percent.toFixed(0)}% lost)`; }
+    else { ak = "ok"; av = "Ready"; }
+  } else if (f.state === "linked") { ak = "warn"; av = "Radio not connected"; }
+  chip("chip-audio", ak, av);
+
+  const busy = radioOn || r.state === "connecting";
+  const btn = $("btn-connect-main");
+  btn.textContent = busy ? "Disconnect" : "Connect to radio";
+  btn.className = busy ? "danger big-btn" : "primary big-btn";
+  if (r.state === "failed" && r.detail) setMsg("connect-msg", r.detail, "bad");
+  else if ($("connect-msg").classList.contains("bad") && r.state !== "failed") setMsg("connect-msg", "");
+
+  // Terminal Mode: the app can't switch it, so ask for it clearly.
+  const box = $("term-callout");
+  const showTerm = busy && t !== true && !(termDismissed && t !== false);
+  box.hidden = !showTerm;
+  box.classList.toggle("bad", t === false);
+  $("term-title").textContent = t === false ? "The radio is not in Terminal Mode yet" : "Now put the radio in Terminal Mode";
+  $("term-detect").textContent = !radioOn
+    ? "Do this once the radio has connected."
+    : t === false
+      ? "The radio is still reporting its frequency, which it only does outside Terminal Mode. This turns green by itself once it's on."
+      : "The app is checking; this turns green by itself once the radio is in Terminal Mode.";
 }
 function renderStatus() {
   if (!status) return;
   const r = status.radio, g = status.gateway, f = status.reflector;
-  const rk = r.state === "connected" ? "ok" : r.state === "failed" ? "bad" : r.state === "connecting" ? "warn" : "";
-  pill($("pill-radio"), "Radio: " + (r.state === "connected" ? (r.mode || "connected") : r.state), rk);
-  const fk = f.state === "linked" ? "ok" : f.state === "failed" ? "bad" : f.state === "linking" ? "warn" : "";
-  pill($("pill-refl"), f.name ? `${f.name} ${f.module} ${f.state}` : "Not linked", fk);
+  renderChips();
 
   const linked = f.state === "linked" || f.state === "linking";
   $("btn-link").textContent = linked ? "Unlink" : "Link";
@@ -142,7 +204,7 @@ function renderStatus() {
   }
   $("btn-connect").textContent = r.state === "connected" || r.state === "connecting" ? "Disconnect radio" : "Connect to radio";
 
-  $("status-radio").innerHTML = [
+  const radioRows = [
     row("App version", appVersion),
     row("Radio", r.model || "IC-9700"),
     row("Firmware (entered in Setup)", settings?.firmware || "not entered"),
@@ -150,9 +212,10 @@ function renderStatus() {
     row("Radio IP", r.ip),
     row("Mode", r.mode),
     row("Frequency", r.frequency_hz ? (r.frequency_hz / 1e6).toFixed(4) + " MHz" : "not reported (normal in Terminal Mode)"),
+    row("Terminal Mode", r.state === "connected" ? termText(r.terminal_mode) : null),
     row("Transmitting", r.transmitting == null ? null : r.transmitting ? "yes" : "no"),
   ].join("");
-  $("status-link").innerHTML = [
+  const linkRows = [
     row("Gateway", g.listening ? `listening on UDP 12345, 12346, 40000` : g.error || "not started (connect to the radio)"),
     row("This PC's address for the radio", g.advertise_ip || pcIp),
     row("Radio has checked in", g.radio_registered ? `yes (${g.radio_call || ""})` : "not yet (it does when you key up; listening works without it)"),
@@ -163,6 +226,12 @@ function renderStatus() {
     row("Linked since", f.linked_since_unix ? new Date(f.linked_since_unix * 1000).toLocaleString() : null),
     row("Voice frames sent to the radio", status.frames_to_radio),
   ].join("");
+  document.querySelectorAll(".status-radio").forEach((el) => { el.innerHTML = radioRows; });
+  document.querySelectorAll(".status-link").forEach((el) => { el.innerHTML = linkRows; });
+  const sets = Object.entries(r.settings || {});
+  $("radio-settings").innerHTML = sets.length
+    ? sets.map(([k, v]) => row(k, v)).join("")
+    : row("Nothing read yet", r.state === "connected" ? "the radio did not answer these reads" : "connect to the radio");
   const p = status.playout;
   $("playout").innerHTML = [
     row("Frames played", p.played),
@@ -187,13 +256,16 @@ function choose(name, module) {
   fillModules(selected.module);
   $("sel-detail").textContent = "Press Link to listen.";
   setMsg("link-msg", "");
+  renderPicker();
 }
 function favKey(name, module) { return `${name} ${module}`; }
 function pickItem(name, module, desc) {
   const key = favKey(name, module || "");
   const fav = module && (settings?.favourites || []).includes(key);
-  return `<li data-name="${esc(name)}" data-module="${esc(module || "")}">
-    <span class="name">${esc(name)}${module ? " " + esc(module) : ""}</span>
+  const sel = selected && selected.name === name && (!module || selected.module === module);
+  const tag = name.startsWith("REF") ? '<span class="tag ref">REF</span>' : '<span class="tag xrf">' + esc(name.slice(0, 3)) + "</span>";
+  return `<li class="${sel ? "sel" : ""}" data-name="${esc(name)}" data-module="${esc(module || "")}">
+    ${tag}<span class="name">${esc(name)}${module ? " " + esc(module) : ""}</span>
     <span class="desc">${esc(desc || "")}</span>
     ${module ? `<button class="star ${fav ? "on" : ""}" data-fav="${esc(key)}" title="Favourite">${fav ? "★" : "☆"}</button>` : ""}
   </li>`;
@@ -208,7 +280,7 @@ function renderPicker() {
   const all = directory.reflectors.filter((r) => !q || r.name.includes(q));
   $("all-count").textContent = `(${directory.reflectors.length})`;
   $("all").innerHTML = all.slice(0, 300).map((r) =>
-    pickItem(r.name, "", r.protocol === "dplus" ? "REF, DPlus" : "XRF/XLX, DExtra")).join("")
+    pickItem(r.name, "", r.protocol === "dplus" ? "DPlus" : "DExtra")).join("")
     + (all.length > 300 ? `<li class="muted small">${all.length - 300} more; type to narrow the list.</li>` : "");
 }
 $("search").addEventListener("input", renderPicker);
@@ -234,7 +306,7 @@ $("btn-link").addEventListener("click", async () => {
   }
   if (!selected) { setMsg("link-msg", "Choose a reflector first.", "bad"); return; }
   if (status?.radio?.state !== "connected") {
-    setMsg("link-msg", "Not connected to the radio yet: you'll see who is talking here, but no audio reaches the radio until it is connected (Setup page).");
+    setMsg("link-msg", "Not connected to the radio yet: you'll see who is talking here, but no audio reaches the radio until you press Connect above.");
   }
   await call("link", { name: selected.name, module: $("sel-module").value }, "link-msg");
 });
@@ -252,7 +324,6 @@ function fillForm() {
   form.set_dv.checked = s.set_dv;
   form.auto_connect.checked = s.auto_connect;
   form.list_refresh_days.value = s.list_refresh_days;
-  form.record_packets.checked = s.record_packets;
 }
 function readForm() {
   return {
@@ -266,12 +337,12 @@ function readForm() {
     set_dv: form.set_dv.checked,
     auto_connect: form.auto_connect.checked,
     list_refresh_days: parseInt(form.list_refresh_days.value || "0", 10),
-    record_packets: form.record_packets.checked,
   };
 }
 async function saveForm() {
   const s = readForm();
-  await call("save_settings", { settings: s, password: form.password.value || null }, "settings-msg");
+  const warning = await call("save_settings", { settings: s, password: form.password.value || null }, "settings-msg");
+  setMsg("subnet-msg", warning || "", "warn");
   form.password.value = "";
   await loadSettings();
 }
@@ -289,13 +360,43 @@ $("btn-connect").addEventListener("click", async () => {
     return;
   }
   await saveForm();
+  termDismissed = false;
   await call("connect_radio", {}, "settings-msg");
-  setMsg("settings-msg", "Connecting…");
+  setMsg("settings-msg", "Connecting… The Listen page shows what to do next.");
+  setTimeout(() => showTab("listen"), 900);
 });
+$("btn-connect-main").addEventListener("click", async () => {
+  setMsg("connect-msg", "");
+  const st = status?.radio?.state;
+  if (st === "connected" || st === "connecting") {
+    await call("disconnect_radio", {}, "connect-msg");
+    return;
+  }
+  if (!setupComplete()) {
+    showTab("setup");
+    setMsg("settings-msg", "Fill these in first, then press Connect to radio.", "bad");
+    return;
+  }
+  termDismissed = false;
+  await call("connect_radio", {}, "connect-msg");
+});
+$("term-dismiss").addEventListener("click", () => { termDismissed = true; renderChips(); });
+$("btn-details").addEventListener("click", () => setDetails($("details").hidden));
+function setDetails(open) {
+  $("details").hidden = !open;
+  $("btn-details").setAttribute("aria-expanded", String(open));
+  store.set("details-open", open ? "1" : "0");
+}
+let passwordSaved = false;
+function setupComplete() {
+  return !!(settings && settings.radio_ip && settings.callsign && settings.radio_user && passwordSaved);
+}
 async function loadSettings() {
   const v = await invoke("get_settings");
   settings = v.settings;
   pcIp = v.pc_ip;
+  passwordSaved = v.password_saved;
+  setMsg("subnet-msg", v.subnet_warning || "", "warn");
   form.password.placeholder = v.password_saved ? "saved (leave blank to keep it)" : "the radio's network password";
   fillForm();
   renderPicker();
@@ -304,7 +405,7 @@ async function loadSettings() {
 
 function step(title, state, body) {
   const label = { ok: "Done", bad: "Needs attention", warn: "Can't check yet", "": "Waiting" }[state] ?? state;
-  return `<li><div class="head"><span>${title}</span><span class="state ${state}">${label}</span></div>${body}</li>`;
+  return `<li class="${state}"><div class="head"><span>${title}</span><span class="state ${state}">${label}</span></div>${body}</li>`;
 }
 function renderSteps() {
   if (!settings) return;
@@ -312,6 +413,7 @@ function renderSteps() {
   const ip = settings.radio_ip || "the radio's address";
   const pc = g.advertise_ip || pcIp || "this computer's IP address";
   const call = settings.callsign || "your callsign";
+  const termCall = settings.callsign ? settings.callsign.toUpperCase().padEnd(7, " ").slice(0, 7) + "T" : "your callsign with T as the 8th character, e.g. KQ4WLR T";
   const reached = r.state === "connected" || /answered/.test(r.detail || "");
   const loginBad = r.state === "failed" && /login|in use/.test(r.detail || "");
   const steps = [
@@ -335,15 +437,15 @@ function renderSteps() {
       r.mode === "DV" ? "ok" : r.state === "connected" ? "warn" : "",
       `<ul><li>The app switches the radio to DV when it connects, and back to the previous mode when it closes. Nothing to do.</li></ul>`),
     step("4. Terminal Mode with the Internal Gateway",
-      g.radio_registered ? "ok" : g.listening ? "warn" : "",
+      r.terminal_mode === true ? "ok" : r.terminal_mode === false ? "bad" : g.listening ? "warn" : "",
       `<ul>
         <li><span class="path">MENU › DV GW</span> (on page 2 of the menu).</li>
         <li><span class="path">Gateway Select</span> = <b>Internal Gateway (LAN)</b>.</li>
         <li><span class="path">Internal Gateway Settings › Gateway Repeater (Server IP/Domain)</span> = <b>${esc(pc)}</b> (this computer).</li>
         <li><span class="path">Gateway Type</span> = <b>Global</b>.</li>
-        <li><span class="path">Terminal/AP Call sign</span> = <b>${esc(call)}</b>.</li>
+        <li><span class="path">Terminal/AP Call sign</span> = <b>${esc(termCall)}</b>: your callsign with a different letter in the 8th place. It must <b>not</b> be exactly your own callsign, or the radio refuses it. Any letter you don't use elsewhere is fine; T for Terminal is easy to remember.</li>
         <li>Back on the DV GW screen, touch <b>&lt;&lt;Terminal Mode&gt;&gt;</b>. This is a button that switches the radio into Terminal Mode, not a status line. The radio's display then shows <b>Terminal Mode (Int)</b> under FROM.</li>
-        <li>Listening works straight away. The app can only confirm this step after you key up once, because that's when the radio first contacts it.</li>
+        <li>The app turns this step green once it sees the radio is in Terminal Mode (it notices within a few seconds of connecting).</li>
       </ul>`),
     step("5. Let the radio reach this computer",
       g.listening ? "ok" : g.error ? "bad" : "",
@@ -393,6 +495,19 @@ async function refreshLog() {
   $("log-dir").textContent = "Folder: " + snap.log_dir;
 }
 $("btn-logs").addEventListener("click", () => invoke("open_log_folder"));
+$("btn-diag").addEventListener("click", async (e) => {
+  const b = e.target;
+  b.disabled = true;
+  b.textContent = "Collecting…";
+  setMsg("diag-msg", "");
+  try {
+    const path = await call("export_diagnostics", {}, "diag-msg");
+    setMsg("diag-msg", "Saved " + path + ". Its folder has been opened for you.", "ok");
+  } catch { /* message already shown */ } finally {
+    b.disabled = false;
+    b.textContent = "Download diagnostics";
+  }
+});
 setInterval(() => { if ($("tab-debug").classList.contains("active")) refreshLog(); }, 3000);
 
 // ---------- closing ----------
@@ -426,7 +541,13 @@ let appVersion = "";
   } else {
     choose(FIRST_STOPS[0].name, FIRST_STOPS[0].module);
   }
-  if (!settings.radio_ip) document.querySelector('.tab[data-tab="setup"]').click();
+  renderStatus();
+  setDetails(store.get("details-open") === "1");
+  // Until setup is done, open on Setup; after that, on Listen.
+  if (!setupComplete()) {
+    $("welcome").hidden = false;
+    showTab("setup");
+  }
   await listen("status", (e) => { status = e.payload; renderStatus(); });
   await listen("heard", (e) => {
     const h = e.payload;

@@ -14,6 +14,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
 const KEEP_DAYS: u64 = 14;
+/// Everything in the log folder (logs and packet captures) is kept under
+/// this total; the oldest files go first.
+pub const MAX_TOTAL_BYTES: u64 = 200 * 1024 * 1024;
 const RECENT_LINES: usize = 500;
 
 static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
@@ -57,25 +60,46 @@ impl<'a> MakeWriter<'a> for Recent {
     }
 }
 
-fn prune(dir: &Path) {
+/// Deletes files older than `KEEP_DAYS`, then the oldest files until the
+/// folder is under `MAX_TOTAL_BYTES`. `keep` names files never deleted
+/// (ones open for writing right now).
+pub fn prune(dir: &Path, keep: &[&str]) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     let cutoff = SystemTime::now() - Duration::from_secs(KEEP_DAYS * 86_400);
+    let mut files: Vec<(SystemTime, u64, std::path::PathBuf)> = Vec::new();
     for e in entries.flatten() {
-        let old = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t < cutoff);
-        if old {
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() {
+            continue;
+        }
+        let t = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        let name = e.file_name().to_string_lossy().to_string();
+        if keep.iter().any(|k| name.starts_with(k)) && t >= cutoff {
+            continue;
+        }
+        if t < cutoff {
             let _ = std::fs::remove_file(e.path());
+        } else {
+            files.push((t, m.len(), e.path()));
+        }
+    }
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort_by_key(|f| f.0);
+    for (_, len, path) in files {
+        if total <= MAX_TOTAL_BYTES {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
         }
     }
 }
 
 pub fn init(dir: &Path) {
     let _ = std::fs::create_dir_all(dir);
-    prune(dir);
+    prune(dir, &["packets"]);
     let file = tracing_appender::rolling::daily(dir, "ic9700-dstar.log");
     let filter = || {
         EnvFilter::try_from_default_env()

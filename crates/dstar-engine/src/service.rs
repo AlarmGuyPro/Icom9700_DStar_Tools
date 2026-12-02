@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tokio::sync::mpsc;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::capture::Capture;
 use crate::dextra::{DExtraEvent, DExtraHandle};
@@ -32,7 +32,7 @@ const HEARD_KEEP: usize = 200;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RadioSettings {
     pub ip: Ipv4Addr,
     pub user: String,
@@ -44,6 +44,20 @@ pub struct RadioSettings {
     /// The mode to put back on disconnect, if an earlier session changed
     /// it and never restored it (the app crashed or lost power).
     pub restore_mode: Option<RadioMode>,
+}
+
+impl std::fmt::Debug for RadioSettings {
+    /// Never prints the password.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RadioSettings")
+            .field("ip", &self.ip)
+            .field("user", &self.user)
+            .field("password", &"<hidden>")
+            .field("callsign", &self.callsign)
+            .field("set_dv", &self.set_dv)
+            .field("restore_mode", &self.restore_mode)
+            .finish()
+    }
 }
 
 /// A CI-V operating mode and filter.
@@ -76,6 +90,70 @@ pub struct RadioStatus {
     pub frequency_hz: Option<u64>,
     pub transmitting: Option<bool>,
     pub civ_ready: bool,
+    /// Whether the radio looks to be in Terminal Mode. There is no CI-V
+    /// command for it, so it is inferred: the radio refuses frequency reads
+    /// in Terminal Mode and answers them otherwise, and it contacts the
+    /// gateway only in Terminal Mode. `None` until there is evidence.
+    pub terminal_mode: Option<bool>,
+    /// Settings read from the radio over CI-V when it connects (read only),
+    /// by name, for the Status page and diagnostics.
+    pub settings: std::collections::BTreeMap<String, String>,
+}
+
+/// Read-only CI-V settings probes sent once CI-V is ready: (name, command).
+const SETTING_READS: &[(&str, &[u8])] = &[
+    ("My call sign (1F 00)", &[0x1F, 0x00]),
+    ("UR / R1 / R2 call signs (1F 01)", &[0x1F, 0x01]),
+    ("TX message (1F 02)", &[0x1F, 0x02]),
+    ("Network DHCP (1A 05 01 37)", &[0x1A, 0x05, 0x01, 0x37]),
+    (
+        "Network IP address (1A 05 01 38)",
+        &[0x1A, 0x05, 0x01, 0x38],
+    ),
+    (
+        "Network IP from DHCP (1A 05 01 39)",
+        &[0x1A, 0x05, 0x01, 0x39],
+    ),
+    (
+        "Network subnet mask (1A 05 01 40)",
+        &[0x1A, 0x05, 0x01, 0x40],
+    ),
+    (
+        "Network default gateway (1A 05 01 41)",
+        &[0x1A, 0x05, 0x01, 0x41],
+    ),
+    ("CI-V transceive (1A 05 01 27)", &[0x1A, 0x05, 0x01, 0x27]),
+];
+
+/// Names a reply to one of `SETTING_READS` and turns its data into text.
+fn setting_reply(body: &[u8]) -> Option<(String, String)> {
+    let ascii = |b: &[u8]| String::from_utf8_lossy(b).trim_end().to_string();
+    for (name, cmd) in SETTING_READS {
+        if body.len() > cmd.len() && body.starts_with(cmd) {
+            let data = &body[cmd.len()..];
+            let text = match cmd {
+                [0x1F, 0x00] if data.len() >= 8 => {
+                    let note = ascii(data.get(8..).unwrap_or(&[]));
+                    if note.is_empty() {
+                        ascii(&data[..8])
+                    } else {
+                        format!("{} / {}", ascii(&data[..8]), note)
+                    }
+                }
+                [0x1F, 0x01] if data.len() >= 24 => format!(
+                    "UR \"{}\", R1 \"{}\", R2 \"{}\"",
+                    ascii(&data[..8]),
+                    ascii(&data[8..16]),
+                    ascii(&data[16..24])
+                ),
+                [0x1F, 0x02] => ascii(data),
+                _ if data.len() == 1 => format!("{:02X}", data[0]),
+                _ => crate::hexfmt(data),
+            };
+            return Some((name.to_string(), text));
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -178,7 +256,9 @@ struct State {
     radio_events: Option<mpsc::Receiver<RadioEvent>>,
     civ_addr: u8,
     ask_freq: bool,
+    polls: u32,
     civ_rejected: u32,
+    setting_reads_pending: u32,
     set_dv: bool,
     /// The radio's mode before we changed it.
     original_mode: Option<RadioMode>,
@@ -220,6 +300,7 @@ impl State {
         self.reachable = false;
         self.ask_freq = true;
         self.civ_rejected = 0;
+        self.setting_reads_pending = 0;
         self.civ_addr = civ::IC9700_DEFAULT;
         self.dirty = true;
         // The gateway runs for the life of the app once started.
@@ -353,6 +434,13 @@ impl State {
     }
 
     async fn on_radio(&mut self, ev: RadioEvent) {
+        match &ev {
+            RadioEvent::Civ(f) => {
+                debug!("radio CI-V from {:02X}: {}", f.from, crate::hexfmt(&f.body))
+            }
+            RadioEvent::Stats { .. } => info!("radio link stats: {ev:?}"),
+            _ => info!("radio: {ev:?}"),
+        }
         self.dirty = true;
         let st = &mut self.status.radio;
         match ev {
@@ -389,11 +477,24 @@ impl State {
                     // mode remembered) when the answer comes back.
                     if let Some(r) = &self.radio {
                         r.send_civ(self.civ_addr, &[civ::CMD_READ_MODE]).await;
+                        // Read-only probes: how the radio is set, for
+                        // diagnostics. Nothing here writes to the radio.
+                        for (_, cmd) in SETTING_READS {
+                            r.send_civ(self.civ_addr, cmd).await;
+                        }
+                        self.setting_reads_pending = SETTING_READS.len() as u32;
                     }
                 }
             }
             RadioEvent::Civ(frame) => match civ::interpret(&frame.body) {
-                Reply::FrequencyHz(f) => st.frequency_hz = Some(f),
+                Reply::FrequencyHz(f) => {
+                    st.frequency_hz = Some(f);
+                    self.civ_rejected = 0;
+                    if st.terminal_mode != Some(false) {
+                        info!("the radio reports a frequency, so it is not in Terminal Mode");
+                    }
+                    st.terminal_mode = Some(false);
+                }
                 Reply::Mode { mode, filter } => {
                     st.mode = Some(civ::mode_name(mode).to_string());
                     if !self.mode_seen {
@@ -414,10 +515,26 @@ impl State {
                     }
                 }
                 Reply::Transmitting(tx) => st.transmitting = Some(tx),
+                Reply::Ng if self.setting_reads_pending > 0 => {
+                    // One of the read-only probes was refused; that is fine.
+                    self.setting_reads_pending -= 1;
+                    debug!("radio refused a settings read");
+                }
+                Reply::Other(body) if setting_reply(&body).is_some() => {
+                    let (name, value) = setting_reply(&body).unwrap();
+                    self.setting_reads_pending = self.setting_reads_pending.saturating_sub(1);
+                    info!("radio setting {name}: {value}");
+                    st.settings.insert(name, value);
+                }
                 Reply::Ng => {
                     self.civ_rejected += 1;
                     // In Terminal Mode the radio rejects the frequency read.
-                    if st.frequency_hz.is_none() && self.civ_rejected >= 3 {
+                    if self.civ_rejected >= 3 && st.terminal_mode != Some(true) {
+                        info!(
+                            "the radio refuses frequency reads, so it looks to be in Terminal Mode"
+                        );
+                        st.terminal_mode = Some(true);
+                        st.frequency_hz = None;
                         self.ask_freq = false;
                     }
                 }
@@ -468,7 +585,10 @@ impl State {
         if !self.status.radio.civ_ready {
             return;
         }
-        if self.ask_freq {
+        // Once it looks like Terminal Mode, still ask now and then, to see
+        // when the radio leaves it.
+        self.polls = self.polls.wrapping_add(1);
+        if self.ask_freq || self.polls % 10 == 0 {
             r.send_civ(self.civ_addr, &[civ::CMD_READ_FREQ]).await;
         }
         r.send_civ(self.civ_addr, &[civ::CMD_READ_MODE]).await;
@@ -476,9 +596,14 @@ impl State {
     }
 
     async fn on_g3(&mut self, ev: G3Event) {
+        match &ev {
+            G3Event::Voice(_) | G3Event::Header { .. } | G3Event::Stream(_) => {}
+            _ => info!("gateway: {ev:?}"),
+        }
         match ev {
             G3Event::Presence { callsign, .. } => {
                 self.status.gateway.radio_registered = true;
+                self.status.radio.terminal_mode = Some(true);
                 self.status.gateway.radio_call = Some(trim(callsign));
                 self.dirty = true;
             }
@@ -497,6 +622,11 @@ impl State {
     }
 
     async fn on_reflector(&mut self, ev: DExtraEvent) {
+        match &ev {
+            DExtraEvent::Voice(_) | DExtraEvent::Header { .. } | DExtraEvent::Stream(_) => {}
+            DExtraEvent::Unknown { .. } => debug!("reflector: {ev:?}"),
+            _ => info!("reflector: {ev:?}"),
+        }
         let now = Instant::now();
         match ev {
             DExtraEvent::Linked => {
@@ -536,6 +666,36 @@ impl State {
     }
 
     async fn on_stream(&mut self, source: &str, ev: StreamEvent) {
+        match &ev {
+            StreamEvent::Start {
+                stream_id,
+                header,
+                crc_ok,
+            } => match header {
+                Some(h) => info!(
+                    "{source} stream {stream_id:04X} started: {h}{}",
+                    if *crc_ok { "" } else { " (header CRC wrong)" }
+                ),
+                None => info!("{source} stream {stream_id:04X} started without a header"),
+            },
+            StreamEvent::Text { stream_id, text } => {
+                info!("{source} stream {stream_id:04X} message \"{text}\"")
+            }
+            StreamEvent::End {
+                stream_id,
+                summary,
+                timed_out,
+                ..
+            } => info!(
+                "{source} stream {stream_id:04X} ended{}: {} frames, {} lost ({:.1}%), jitter {:.1} ms, max gap {:.0} ms",
+                if *timed_out { " (no end frame)" } else { "" },
+                summary.frames_received,
+                summary.frames_lost,
+                summary.loss_percent,
+                summary.jitter_ms,
+                summary.max_gap_ms
+            ),
+        }
         let entry = match ev {
             StreamEvent::Start {
                 stream_id, header, ..
@@ -628,6 +788,25 @@ fn blank_header() -> Header {
     }
 }
 
+/// Logs a command without its password.
+fn log_command(c: &Command) {
+    match c {
+        Command::ConnectRadio(s) => info!(
+            "command: connect to the radio at {} as {:?}, callsign {:?}, set DV {}",
+            s.ip, s.user, s.callsign, s.set_dv
+        ),
+        Command::Link(r) => info!(
+            "command: link {} {} as {} (module {}), {} known addresses",
+            r.name,
+            r.module,
+            r.callsign,
+            r.local_module,
+            r.hosts.len()
+        ),
+        _ => {}
+    }
+}
+
 async fn run(
     mut commands: mpsc::Receiver<Command>,
     events: mpsc::Sender<ServiceEvent>,
@@ -651,7 +830,9 @@ async fn run(
         radio_events: None,
         civ_addr: civ::IC9700_DEFAULT,
         ask_freq: true,
+        polls: 0,
         civ_rejected: 0,
+        setting_reads_pending: 0,
         set_dv: false,
         original_mode: None,
         mode_seen: false,
@@ -672,11 +853,17 @@ async fn run(
 
     loop {
         tokio::select! {
-            cmd = commands.recv() => match cmd {
+            cmd = commands.recv() => match cmd.inspect(log_command) {
                 Some(Command::ConnectRadio(s)) => st.connect_radio(s).await,
-                Some(Command::DisconnectRadio) => st.disconnect_radio().await,
+                Some(Command::DisconnectRadio) => {
+                    info!("command: disconnect the radio");
+                    st.disconnect_radio().await
+                }
                 Some(Command::Link(req)) => st.link(req).await,
-                Some(Command::Unlink) => st.unlink().await,
+                Some(Command::Unlink) => {
+                    info!("command: unlink");
+                    st.unlink().await
+                }
                 Some(Command::Shutdown(done)) => {
                     st.unlink().await;
                     st.disconnect_radio().await;

@@ -4,6 +4,7 @@
 //! `status`, `heard` and `note` events.
 
 pub mod crash;
+mod diag;
 mod logs;
 mod settings;
 
@@ -42,7 +43,13 @@ struct AppState {
     config_dir: PathBuf,
     cache_dir: PathBuf,
     log_dir: PathBuf,
+    capture: Capture,
 }
+
+/// The rolling packet recording in the log folder: two files of at most
+/// half this size each, always the most recent traffic.
+const CAPTURE_FILE: &str = "packets.jsonl";
+const CAPTURE_MAX_BYTES: u64 = 60 * 1024 * 1024;
 
 type Res<T> = Result<T, String>;
 
@@ -74,6 +81,7 @@ struct SettingsView {
     settings: Settings,
     password_saved: bool,
     pc_ip: Option<String>,
+    subnet_warning: Option<String>,
 }
 
 #[tauri::command]
@@ -86,10 +94,12 @@ fn get_settings(state: State<'_, AppState>) -> SettingsView {
         .and_then(|ip| local_ipv4_toward(ip).ok())
         .map(|ip| ip.to_string());
     let password_saved = s.remember_password && settings::load_password(&s.radio_user).is_some();
+    let subnet_warning = diag::subnet_warning(&s.radio_ip);
     SettingsView {
         settings: s,
         password_saved,
         pc_ip,
+        subnet_warning,
     }
 }
 
@@ -98,7 +108,7 @@ fn save_settings(
     state: State<'_, AppState>,
     settings: Settings,
     password: Option<String>,
-) -> Res<()> {
+) -> Res<Option<String>> {
     let mut s = settings;
     s.normalise();
     if s.radio_ip.parse::<Ipv4Addr>().is_err() {
@@ -114,8 +124,9 @@ fn save_settings(
         settings::forget_password(&s.radio_user);
     }
     s.save(&state.config_dir).map_err(|e| e.to_string())?;
+    let warning = diag::subnet_warning(&s.radio_ip);
     *state.settings.lock().unwrap() = s;
-    Ok(())
+    Ok(warning)
 }
 
 #[tauri::command]
@@ -125,6 +136,9 @@ async fn connect_radio(state: State<'_, AppState>, password: Option<String>) -> 
         .radio_ip
         .parse()
         .map_err(|_| "set the radio's IP address on the Setup page first".to_string())?;
+    if let Some(w) = diag::subnet_warning(&s.radio_ip) {
+        warn!("{w}");
+    }
     if let Some(p) = password.clone().filter(|p| !p.is_empty()) {
         settings::set_session_password(p);
     }
@@ -266,6 +280,60 @@ fn open_log_folder(app: tauri::AppHandle, state: State<'_, AppState>) -> Res<()>
         .map_err(|e| e.to_string())
 }
 
+/// Zips everything useful for troubleshooting into the Downloads folder
+/// and shows it in the file manager. Returns the zip's path.
+#[tauri::command]
+async fn export_diagnostics(app: tauri::AppHandle, state: State<'_, AppState>) -> Res<String> {
+    use tauri_plugin_opener::OpenerExt;
+    state.capture.flush();
+    let s = state.settings.lock().unwrap().clone();
+    info!("exporting diagnostics");
+    let json = {
+        let sh = state.shared.lock().unwrap();
+        let d = state.directory.lock().unwrap();
+        let notes: Vec<&String> = sh.notes.iter().collect();
+        let heard: Vec<&Heard> = sh.heard.iter().collect();
+        vec![
+            (
+                "status.json",
+                serde_json::to_string_pretty(&sh.status).unwrap_or_default(),
+            ),
+            (
+                "heard.json",
+                serde_json::to_string_pretty(&heard).unwrap_or_default(),
+            ),
+            (
+                "notes.json",
+                serde_json::to_string_pretty(&notes).unwrap_or_default(),
+            ),
+            (
+                "reflector-sources.json",
+                serde_json::to_string_pretty(&d.sources).unwrap_or_default(),
+            ),
+            ("recent-log.txt", logs::recent().join("\n")),
+        ]
+    };
+    let parts = diag::Parts {
+        log_dir: state.log_dir.clone(),
+        startup_log: crash::log_path(),
+        settings_json: state.config_dir.join(settings::FILE),
+        extra_file: state.cache_dir.join(EXTRA_FILE),
+        json,
+        system: diag::system_text(env!("CARGO_PKG_VERSION"), &s.radio_ip, &s.firmware),
+    };
+    let out_dir = app
+        .path()
+        .download_dir()
+        .unwrap_or_else(|_| state.log_dir.clone());
+    let path = tokio::task::spawn_blocking(move || diag::export(&parts, &out_dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("could not write the zip: {e}"))?;
+    info!("diagnostics written to {}", path.display());
+    let _ = app.opener().reveal_item_in_dir(&path);
+    Ok(path.display().to_string())
+}
+
 /// Unlinks, puts the radio back to how it was, logs out, then exits.
 #[tauri::command]
 async fn quit_app(app: tauri::AppHandle, state: State<'_, AppState>) -> Res<()> {
@@ -346,25 +414,17 @@ pub fn run() {
             info!("IC-9700 D-STAR {} starting", env!("CARGO_PKG_VERSION"));
 
             let settings = Settings::load(&config_dir);
-            let capture = if settings.record_packets {
-                let path = log_dir.join(format!(
-                    "capture-{}.jsonl",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0)
-                ));
-                Capture::to_file(&path).unwrap_or_else(|e| {
+            // Always keep a rolling recording of the latest packets (the
+            // radio login is redacted); it is size-capped, see CAPTURE_*.
+            let capture = Capture::rotating(&log_dir.join(CAPTURE_FILE), CAPTURE_MAX_BYTES)
+                .unwrap_or_else(|e| {
                     warn!("cannot record packets: {e}");
                     Capture::disabled()
-                })
-            } else {
-                Capture::disabled()
-            };
+                });
             let directory = Arc::new(Mutex::new(Directory::load(&cache_dir)));
             let refresh_days = settings.list_refresh_days;
             let auto_connect = settings.auto_connect;
-            let commands = start_service(app.handle(), capture);
+            let commands = start_service(app.handle(), capture.clone());
             app.manage(AppState {
                 commands,
                 shared: Arc::new(Mutex::new(Shared {
@@ -376,7 +436,18 @@ pub fn run() {
                 settings: Mutex::new(settings),
                 config_dir,
                 cache_dir: cache_dir.clone(),
-                log_dir,
+                log_dir: log_dir.clone(),
+                capture,
+            });
+
+            // Keep the log folder trimmed while the app runs for days.
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                    let dir = log_dir.clone();
+                    let _ =
+                        tokio::task::spawn_blocking(move || logs::prune(&dir, &["packets"])).await;
+                }
             });
 
             // Refresh the reflector lists in the background when they are old.
@@ -428,6 +499,7 @@ pub fn run() {
             quit_app,
             open_qrz,
             open_log_folder,
+            export_diagnostics,
         ])
         .build(tauri::generate_context!());
     let app = match app {
