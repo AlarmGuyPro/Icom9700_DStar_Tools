@@ -3,6 +3,7 @@
 //! The web UI (in `app/ui`) calls the commands below and listens for the
 //! `status`, `heard` and `note` events.
 
+pub mod crash;
 mod logs;
 mod settings;
 
@@ -289,7 +290,14 @@ fn start_service(app: &tauri::AppHandle, capture: Capture) -> mpsc::Sender<Comma
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(ev) = events.recv().await {
-            let state = app.state::<AppState>();
+            // The service starts before the app state is registered, so the
+            // first events can arrive before it exists.
+            let state = loop {
+                match app.try_state::<AppState>() {
+                    Some(s) => break s,
+                    None => tokio::time::sleep(Duration::from_millis(20)).await,
+                }
+            };
             match ev {
                 ServiceEvent::Status(s) => {
                     state.shared.lock().unwrap().status = s.clone();
@@ -325,7 +333,7 @@ fn start_service(app: &tauri::AppHandle, capture: Capture) -> mpsc::Sender<Comma
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
@@ -334,6 +342,7 @@ pub fn run() {
             std::fs::create_dir_all(&config_dir)?;
             std::fs::create_dir_all(&cache_dir)?;
             logs::init(&log_dir);
+            crash::log(&format!("log folder: {}", log_dir.display()));
             info!("IC-9700 D-STAR {} starting", env!("CARGO_PKG_VERSION"));
 
             let settings = Settings::load(&config_dir);
@@ -420,21 +429,33 @@ pub fn run() {
             open_qrz,
             open_log_folder,
         ])
-        .build(tauri::generate_context!())
-        .expect("error while building the app")
-        .run(|app, event| {
-            // Closing the window goes through quit_app (from the UI) so the
-            // radio is put back first. This catches other ways out.
-            if let tauri::RunEvent::ExitRequested {
-                code: None, api, ..
-            } = event
-            {
-                api.prevent_exit();
-                let handle = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let state = handle.state::<AppState>();
-                    let _ = quit_app(handle.clone(), state).await;
-                });
-            }
-        });
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(a) => a,
+        Err(e) => {
+            let hint = if e.to_string().to_lowercase().contains("webview") {
+                "\n\nThe app needs Microsoft Edge WebView2. It comes with Windows 10 and 11; if it is missing, install the \"Evergreen Runtime\" from Microsoft's WebView2 page."
+            } else {
+                ""
+            };
+            crash::show(&format!("The app could not start: {e}{hint}"));
+            std::process::exit(1);
+        }
+    };
+    crash::log("window created");
+    app.run(|app, event| {
+        // Closing the window goes through quit_app (from the UI) so the
+        // radio is put back first. This catches other ways out.
+        if let tauri::RunEvent::ExitRequested {
+            code: None, api, ..
+        } = event
+        {
+            api.prevent_exit();
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = handle.state::<AppState>();
+                let _ = quit_app(handle.clone(), state).await;
+            });
+        }
+    });
 }
