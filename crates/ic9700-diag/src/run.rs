@@ -1,0 +1,584 @@
+//! The diagnostic runs. All of them share one event loop that has an
+//! optional radio link, terminal endpoint and reflector link.
+
+use std::collections::BTreeMap;
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context};
+use dstar_engine::capture::{read_capture, Dir};
+use dstar_engine::dextra::{self, DExtraConfig, DExtraEvent, DExtraHandle};
+use dstar_engine::dstar::Dsvt;
+use dstar_engine::g3::{self, G3Config, G3Event, G3Handle};
+use dstar_engine::hosts::{parse_host_list, PISTAR_DEXTRA_URL};
+use dstar_engine::icom::civ::{self, Reply};
+use dstar_engine::icom::radio::{connect, RadioConfig, RadioEvent, RadioHandle};
+use dstar_engine::net::local_ipv4_toward;
+use dstar_engine::streams::{StreamEvent, StreamTracker};
+use tokio::sync::mpsc;
+use tracing::{debug, info, warn};
+
+use crate::logs::Session;
+use crate::report::StreamRecord;
+use crate::{RadioArgs, ReflectorArgs, TerminalArgs};
+
+const POLL_PERIOD: Duration = Duration::from_secs(2);
+
+struct Parts {
+    radio: Option<(RadioHandle, RadioArgs)>,
+    g3: Option<(G3Handle, mpsc::Receiver<G3Event>)>,
+    refl: Option<DExtraHandle>,
+    forward: bool,
+    seconds: u64,
+}
+
+pub async fn radio_only(s: &Session, args: RadioArgs, seconds: u64) -> anyhow::Result<()> {
+    let radio = start_radio(s, &args).await?;
+    event_loop(
+        s,
+        Parts {
+            radio: Some((radio, args)),
+            g3: None,
+            refl: None,
+            forward: false,
+            seconds,
+        },
+    )
+    .await
+}
+
+pub async fn terminal_only(
+    s: &Session,
+    term: TerminalArgs,
+    radio_ip: Option<Ipv4Addr>,
+    seconds: u64,
+) -> anyhow::Result<()> {
+    let g3 = start_terminal(s, &term, radio_ip).await?;
+    event_loop(
+        s,
+        Parts {
+            radio: None,
+            g3: Some(g3),
+            refl: None,
+            forward: false,
+            seconds,
+        },
+    )
+    .await
+}
+
+pub async fn reflector_only(s: &Session, refl: ReflectorArgs, seconds: u64) -> anyhow::Result<()> {
+    let r = start_reflector(s, &refl).await?;
+    event_loop(
+        s,
+        Parts {
+            radio: None,
+            g3: None,
+            refl: Some(r),
+            forward: false,
+            seconds,
+        },
+    )
+    .await
+}
+
+pub async fn all(
+    s: &Session,
+    radio: RadioArgs,
+    term: TerminalArgs,
+    refl: ReflectorArgs,
+    forward: bool,
+    seconds: u64,
+) -> anyhow::Result<()> {
+    // Gateway first: if those ports are taken there is no point logging in.
+    let g3 = start_terminal(s, &term, Some(radio.radio_ip)).await?;
+    let r = start_radio(s, &radio).await?;
+    let x = match start_reflector(s, &refl).await {
+        Ok(x) => Some(x),
+        Err(e) => {
+            warn!("reflector link not started: {e:#}");
+            s.report.lock().unwrap().error(format!("reflector: {e:#}"));
+            None
+        }
+    };
+    event_loop(
+        s,
+        Parts {
+            radio: Some((r, radio)),
+            g3: Some(g3),
+            refl: x,
+            forward,
+            seconds,
+        },
+    )
+    .await
+}
+
+async fn start_radio(s: &Session, a: &RadioArgs) -> anyhow::Result<RadioHandle> {
+    s.report.lock().unwrap().radio_reachable = Some(false);
+    let cfg = RadioConfig {
+        radio: SocketAddrV4::new(a.radio_ip, a.control_port),
+        username: a.user.clone(),
+        password: a.password.clone(),
+        client_name: "ic9700-diag".into(),
+        request_audio: !a.no_audio,
+    };
+    connect(cfg, s.capture.clone())
+        .await
+        .context("opening the radio session")
+}
+
+async fn start_terminal(
+    s: &Session,
+    t: &TerminalArgs,
+    radio_ip: Option<Ipv4Addr>,
+) -> anyhow::Result<(G3Handle, mpsc::Receiver<G3Event>)> {
+    let only = t.only_radio.or(radio_ip);
+    let advertise = match (t.advertise_ip, only) {
+        (Some(ip), _) => ip,
+        (None, Some(radio)) => local_ipv4_toward(radio).context("finding this PC's LAN address")?,
+        (None, None) => {
+            bail!("give --advertise-ip (this PC's LAN address) or --only-radio (the radio's IP)")
+        }
+    };
+    info!("telling the radio to send voice to {advertise}");
+    let cfg = G3Config {
+        bind_ip: t.bind,
+        advertise_ip: advertise,
+        gateway_call: t.callsign.clone(),
+        radio_ip: only,
+    };
+    let r = g3::start(cfg, s.capture.clone()).await;
+    s.report.lock().unwrap().terminal_listening = Some(r.is_ok());
+    let r = r?;
+    s.report.lock().unwrap().note(format!(
+        "In the radio's Terminal Mode Internal Gateway settings, the gateway server address must be {advertise}."
+    ));
+    Ok(r)
+}
+
+async fn start_reflector(s: &Session, r: &ReflectorArgs) -> anyhow::Result<DExtraHandle> {
+    let name = r.reflector.to_ascii_uppercase();
+    {
+        let mut rep = s.report.lock().unwrap();
+        rep.reflector = Some(format!("{name} {}", r.module.to_ascii_uppercase()));
+        rep.reflector_linked = Some(false);
+    }
+    let host = match &r.host {
+        Some(h) => h.clone(),
+        None => lookup_host(&name).await?,
+    };
+    let server = (host.as_str(), dextra::DEXTRA_PORT)
+        .to_socket_addrs()
+        .with_context(|| format!("resolving {host}"))?
+        .find(SocketAddr::is_ipv4)
+        .with_context(|| format!("{host} has no IPv4 address"))?;
+    let cfg = DExtraConfig {
+        callsign: r.link_callsign.to_ascii_uppercase(),
+        local_module: r.local_module.to_ascii_uppercase(),
+        reflector: name,
+        module: r.module.to_ascii_uppercase(),
+        server,
+    };
+    Ok(dextra::link(cfg, s.capture.clone()).await?)
+}
+
+async fn lookup_host(name: &str) -> anyhow::Result<String> {
+    info!("looking up {name} in {PISTAR_DEXTRA_URL}");
+    let text = tokio::task::spawn_blocking(|| -> anyhow::Result<String> {
+        Ok(ureq::get(PISTAR_DEXTRA_URL)
+            .timeout(Duration::from_secs(15))
+            .call()?
+            .into_string()?)
+    })
+    .await??;
+    let hosts = parse_host_list(&text);
+    info!("host list has {} reflectors", hosts.len());
+    hosts
+        .get(name)
+        .cloned()
+        .with_context(|| format!("{name} is not in the DExtra host list; pass --host"))
+}
+
+async fn event_loop(s: &Session, mut p: Parts) -> anyhow::Result<()> {
+    let deadline =
+        (p.seconds > 0).then(|| tokio::time::Instant::now() + Duration::from_secs(p.seconds));
+    let mut poll = tokio::time::interval(POLL_PERIOD);
+    let mut civ_addr = civ::IC9700_DEFAULT;
+    let mut civ_ready = false;
+    let mut closed = false;
+    if p.seconds > 0 {
+        info!("running for {} s (Ctrl+C to stop early)", p.seconds);
+    } else {
+        info!("running until Ctrl+C");
+    }
+
+    loop {
+        let sleep = async {
+            match deadline {
+                Some(d) => tokio::time::sleep_until(d).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = sleep => { info!("time is up"); break; }
+            _ = tokio::signal::ctrl_c() => { info!("stopping"); break; }
+
+            ev = async { p.radio.as_mut().unwrap().0.events.recv().await }, if p.radio.is_some() && !closed => {
+                let Some(ev) = ev else { closed = true; continue };
+                let (radio, args) = p.radio.as_ref().unwrap();
+                match on_radio_event(s, ev, &mut civ_addr) {
+                    RadioStep::CivReady if !civ_ready => {
+                        civ_ready = true;
+                        for body in [&civ::CMD_TRANSCEIVER_ID[..], &[civ::CMD_READ_FREQ], &[civ::CMD_READ_MODE], &civ::CMD_TX_STATUS] {
+                            radio.send_civ(civ_addr, body).await;
+                        }
+                        if args.set_dv {
+                            info!("switching the radio to DV");
+                            radio.send_civ(civ_addr, &[civ::CMD_SET_MODE, civ::MODE_DV]).await;
+                        }
+                        for h in &args.civ {
+                            match hex::decode(h.replace([' ', ':'], "")) {
+                                Ok(body) if !body.is_empty() => {
+                                    info!("sending CI-V {}", hex::encode_upper(&body));
+                                    radio.send_civ(civ_addr, &body).await;
+                                }
+                                _ => warn!("--civ {h} is not hex"),
+                            }
+                        }
+                    }
+                    RadioStep::Stop => { closed = true; }
+                    _ => {}
+                }
+            }
+
+            _ = poll.tick(), if civ_ready && !closed => {
+                let radio = &p.radio.as_ref().unwrap().0;
+                for body in [&[civ::CMD_READ_FREQ][..], &[civ::CMD_READ_MODE], &civ::CMD_S_METER, &civ::CMD_TX_STATUS] {
+                    radio.send_civ(civ_addr, body).await;
+                }
+            }
+
+            ev = async { p.g3.as_mut().unwrap().1.recv().await }, if p.g3.is_some() => {
+                if let Some(ev) = ev { on_g3_event(s, ev); }
+            }
+
+            ev = async { p.refl.as_mut().unwrap().events.recv().await }, if p.refl.is_some() => {
+                let Some(ev) = ev else { p.refl = None; continue };
+                let forward_to = if p.forward { p.g3.as_ref().map(|g| g.0.clone()) } else { None };
+                on_reflector_event(s, ev, forward_to).await;
+            }
+        }
+    }
+
+    if let Some(r) = &p.refl {
+        r.unlink().await;
+    }
+    if let Some((radio, _)) = &mut p.radio {
+        radio.shutdown().await;
+        // Give the logout packets a moment to go out.
+        let _ = tokio::time::timeout(Duration::from_secs(1), async {
+            while let Some(ev) = radio.events.recv().await {
+                if matches!(ev, RadioEvent::Closed(_)) {
+                    break;
+                }
+            }
+        })
+        .await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    Ok(())
+}
+
+enum RadioStep {
+    CivReady,
+    Stop,
+    Continue,
+}
+
+fn on_radio_event(s: &Session, ev: RadioEvent, civ_addr: &mut u8) -> RadioStep {
+    let mut r = s.report.lock().unwrap();
+    match ev {
+        RadioEvent::Reachable => {
+            info!("radio answered on the control port");
+            r.radio_reachable = Some(true);
+        }
+        RadioEvent::LoginOk { connection } => {
+            info!("logged in (radio reports connection type {connection:?})");
+            r.radio_login = Some(format!("ok, {connection}"));
+        }
+        RadioEvent::LoginFailed(why) => {
+            warn!("login failed: {why}");
+            r.radio_login = Some(format!("failed: {why}"));
+            r.error(format!("radio login failed: {why}"));
+            return RadioStep::Stop;
+        }
+        RadioEvent::Info(info) => {
+            info!(
+                "radio says it is {:?}, CI-V address {:02X}h, audio {:?}",
+                info.name, info.civ_addr, info.audio
+            );
+            if info.civ_addr != 0 {
+                *civ_addr = info.civ_addr;
+            }
+            r.radio_info = Some(info);
+        }
+        RadioEvent::Busy { computer, ip } => {
+            warn!("the radio is in use by {computer} at {ip}");
+            r.error(format!("radio busy: in use by {computer} at {ip}"));
+        }
+        RadioEvent::StreamPorts { civ, audio } => {
+            info!("radio CI-V port {civ}, audio port {audio}");
+            r.civ_flowing = Some(false);
+        }
+        RadioEvent::CivReady => {
+            info!("CI-V data is flowing over the LAN");
+            r.civ_flowing = Some(true);
+            return RadioStep::CivReady;
+        }
+        RadioEvent::Civ(frame) => {
+            r.radio_state.civ_replies += 1;
+            debug!(
+                "CI-V from {:02X}: {}",
+                frame.from,
+                hex::encode_upper(&frame.body)
+            );
+            let st = &mut r.radio_state;
+            match civ::interpret(&frame.body) {
+                Reply::FrequencyHz(f) => {
+                    if st.frequency_hz != Some(f) {
+                        info!("frequency {:.6} MHz", f as f64 / 1e6);
+                    }
+                    st.frequency_hz = Some(f);
+                }
+                Reply::Mode { mode, .. } => {
+                    let name = format!("{} ({mode:02X}h)", civ::mode_name(mode));
+                    if st.mode.as_deref() != Some(&name) {
+                        info!("mode {name}");
+                        if mode != civ::MODE_DV {
+                            warn!("the radio is not in DV mode; D-STAR needs DV (use --set-dv)");
+                        }
+                    }
+                    st.mode = Some(name);
+                }
+                Reply::TransceiverId(id) => {
+                    info!("transceiver id {id:02X}h");
+                    st.transceiver_id = Some(format!("{id:02X}"));
+                }
+                Reply::Transmitting(tx) => {
+                    if st.transmitting != Some(tx) {
+                        info!(
+                            "{}",
+                            if tx {
+                                "radio is transmitting"
+                            } else {
+                                "radio is receiving"
+                            }
+                        );
+                    }
+                    st.transmitting = Some(tx);
+                }
+                Reply::SMeter(v) => st.s_meter = Some(v),
+                Reply::Ng => {
+                    st.civ_rejected += 1;
+                    warn!("radio rejected a CI-V command (FA)");
+                }
+                Reply::Ok => debug!("CI-V OK"),
+                Reply::Other(body) => info!("CI-V reply {}", hex::encode_upper(body)),
+            }
+        }
+        RadioEvent::Stats {
+            control,
+            civ,
+            audio,
+            audio_datagrams,
+        } => {
+            debug!(?control, ?civ, ?audio, audio_datagrams, "radio link stats");
+            r.radio_link_stats = serde_json::to_value(serde_json::json!({
+                "control": control, "civ": civ, "audio": audio, "audio_datagrams": audio_datagrams
+            }))
+            .ok();
+        }
+        RadioEvent::Error(e) => {
+            warn!("radio: {e}");
+            r.error(format!("radio: {e}"));
+        }
+        RadioEvent::Closed(why) => {
+            info!("radio session closed: {why}");
+            return RadioStep::Stop;
+        }
+    }
+    RadioStep::Continue
+}
+
+fn on_g3_event(s: &Session, ev: G3Event) {
+    let mut r = s.report.lock().unwrap();
+    match ev {
+        G3Event::Presence {
+            from,
+            callsign,
+            owner,
+            terminal,
+        } => {
+            info!(
+                "radio {from} registered: callsign {callsign}, owner {owner}, terminal {terminal}"
+            );
+            if r.terminal_presence.is_empty() {
+                r.terminal_presence
+                    .push(format!("{from} {callsign}/{owner}/{terminal}"));
+            }
+        }
+        G3Event::ConfigRequest {
+            from,
+            requested,
+            repeater_call,
+            reply_ur,
+            reply_rpt1,
+            reply_rpt2,
+        } => {
+            info!(
+                "radio {from} asked for a route to {requested} ({}); answered UR={reply_ur} RPT1={reply_rpt1} RPT2={reply_rpt2}",
+                if repeater_call { "repeater call" } else { "callsign route" }
+            );
+            r.terminal_config_requests
+                .push(format!("{requested} repeater_call={repeater_call}"));
+        }
+        G3Event::Stream(ev) => stream_event(&mut r, "radio", ev),
+        G3Event::Voice(_) | G3Event::Header { .. } => {}
+        G3Event::Unknown {
+            port,
+            from,
+            len,
+            hex,
+        } => {
+            r.terminal_unknown_packets += 1;
+            info!("unrecognised {len}-byte packet on UDP {port} from {from}: {hex}");
+        }
+        G3Event::Ignored { port, from } => {
+            debug!("ignored packet on UDP {port} from {from} (not the radio)");
+        }
+    }
+}
+
+async fn on_reflector_event(s: &Session, ev: DExtraEvent, forward: Option<G3Handle>) {
+    match ev {
+        DExtraEvent::Linked => {
+            info!("linked to the reflector");
+            s.report.lock().unwrap().reflector_linked = Some(true);
+        }
+        DExtraEvent::Refused => {
+            warn!("the reflector refused the link (NAK)");
+            s.report.lock().unwrap().error("reflector refused the link");
+        }
+        DExtraEvent::Lost(why) => {
+            warn!("reflector link lost: {why}");
+            s.report.lock().unwrap().error(format!("reflector: {why}"));
+        }
+        DExtraEvent::Stream(ev) => stream_event(&mut s.report.lock().unwrap(), "reflector", ev),
+        DExtraEvent::Header { raw, .. } => {
+            if let Some(g) = forward {
+                // xlxd sends G3 headers five times for reliability.
+                for _ in 0..5 {
+                    g.send_to_radio(&raw).await;
+                }
+            }
+        }
+        DExtraEvent::Voice(v) => {
+            if let Some(g) = forward {
+                if g.send_to_radio(&Dsvt::voice_packet(&v)).await {
+                    s.report.lock().unwrap().frames_forwarded_to_radio += 1;
+                }
+            }
+        }
+        DExtraEvent::Unknown { len, hex } => {
+            debug!("unrecognised {len}-byte reflector packet: {hex}")
+        }
+    }
+}
+
+fn stream_event(r: &mut crate::report::Report, source: &str, ev: StreamEvent) {
+    match ev {
+        StreamEvent::Start {
+            stream_id,
+            header,
+            crc_ok,
+        } => match header {
+            Some(h) => info!(
+                "{source} stream {stream_id:04X} started: {h}{}",
+                if crc_ok { "" } else { " (header CRC wrong)" }
+            ),
+            None => info!("{source} stream {stream_id:04X} started without a header (joined late)"),
+        },
+        StreamEvent::End {
+            stream_id,
+            header,
+            text,
+            summary,
+            timed_out,
+        } => {
+            info!(
+                "{source} stream {stream_id:04X} ended{}: {} frames, {} lost ({:.1}%), jitter {:.1} ms, max gap {:.0} ms{}",
+                if timed_out { " (timed out, no end frame)" } else { "" },
+                summary.frames_received,
+                summary.frames_lost,
+                summary.loss_percent,
+                summary.jitter_ms,
+                summary.max_gap_ms,
+                text.as_ref().map(|t| format!(", message \"{t}\"")).unwrap_or_default()
+            );
+            r.streams.push(StreamRecord {
+                source: source.into(),
+                stream_id,
+                my: header
+                    .as_ref()
+                    .map(|h| format!("{}", h.my).trim_end().to_string()),
+                ur: header.as_ref().map(|h| h.ur.to_string()),
+                rpt1: header.as_ref().map(|h| h.rpt1.to_string()),
+                rpt2: header.as_ref().map(|h| h.rpt2.to_string()),
+                had_header: header.is_some(),
+                text,
+                timed_out,
+                health: summary,
+            });
+        }
+    }
+}
+
+pub fn analyze(s: &Session, path: &Path) -> anyhow::Result<()> {
+    let recs = read_capture(path).with_context(|| format!("reading {}", path.display()))?;
+    info!("{} packets in {}", recs.len(), path.display());
+    let base = Instant::now();
+    let mut trackers: BTreeMap<String, StreamTracker> = BTreeMap::new();
+    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut r = s.report.lock().unwrap();
+    let mut last = base;
+    for rec in &recs {
+        *counts
+            .entry(format!("{} {:?}", rec.link, rec.dir))
+            .or_default() += 1;
+        let at = base + Duration::from_millis(rec.t_ms);
+        last = at;
+        let source = match (rec.link.as_str(), rec.dir) {
+            ("g3-dv", Dir::Rx) => "radio",
+            ("dextra", Dir::Rx) => "reflector",
+            _ => continue,
+        };
+        let Some(pkt) = Dsvt::parse(&rec.bytes()) else {
+            continue;
+        };
+        let tr = trackers.entry(source.into()).or_default();
+        for ev in tr.on_packet(&pkt, at) {
+            stream_event(&mut r, source, ev);
+        }
+    }
+    for (source, tr) in trackers.iter_mut() {
+        for ev in tr.tick(last + Duration::from_secs(10)) {
+            stream_event(&mut r, source, ev);
+        }
+    }
+    for (k, v) in counts {
+        r.note(format!("{k}: {v} packets"));
+    }
+    Ok(())
+}

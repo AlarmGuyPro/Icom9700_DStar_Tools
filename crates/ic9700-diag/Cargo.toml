@@ -1,0 +1,25 @@
+[package]
+name = "ic9700-diag"
+description = "Diagnostic tool: proves the IC-9700 LAN link, the Terminal Mode stream and a reflector link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ic9700-diag"
+path = "src/main.rs"
+
+[dependencies]
+dstar-engine = { path = "../dstar-engine" }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+clap = { version = "4", features = ["derive", "env"] }
+anyhow = "1"
+hex = "0.4"
+ureq = "2"
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
