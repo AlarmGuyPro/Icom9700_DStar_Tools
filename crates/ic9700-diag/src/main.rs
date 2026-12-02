@@ -147,11 +147,7 @@ pub struct TerminalArgs {
     pub advertise_ip: Option<Ipv4Addr>,
     /// Extra UDP ports to listen on, logging anything that arrives. Helps
     /// find out whether the radio sends to ports other than the usual three.
-    #[arg(
-        long,
-        value_delimiter = ',',
-        default_value = "12347,40001,40002,30051"
-    )]
+    #[arg(long, value_delimiter = ',', default_value = "12347,40001,40002,30051")]
     pub sniff_ports: Vec<u16>,
 }
 
