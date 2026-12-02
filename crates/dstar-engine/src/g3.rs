@@ -341,19 +341,42 @@ pub fn presence_reply(req: &[u8], advertise: Ipv4Addr) -> Vec<u8> {
 /// The reply to a 16-byte config request. We always accept: the app is the
 /// gateway for everything the radio sends, and the reflector is chosen in
 /// the app, not by the radio's UR field.
+///
+/// For a repeater/reflector call (flag 0x10, TO set to `/XRF030C`), the
+/// reply names that repeater as its own gateway, exactly as xlxd does:
+/// UR = `XRF030 C`, RPT1 = `XRF030 G`, RPT2 = `XRF030 C`. An earlier
+/// version put our own callsign in RPT1/RPT2; a real IC-9700 accepted the
+/// route but never sent voice.
 pub fn config_reply(req: &[u8], gateway_call: &str, advertise: Ipv4Addr) -> Vec<u8> {
     let requested = Callsign::from_slice(&req[8..16]);
+    let repeater_call = req[2] & 0x10 != 0;
     let module = match requested.module() {
         c if c.is_ascii_alphabetic() => c,
         _ => 'A',
     };
-    let ur = if requested.is_blank() {
-        Callsign::with_module(gateway_call, module)
+    let (ur, rpt1, rpt2) = if requested.is_blank() {
+        let base = gateway_call;
+        (
+            Callsign::with_module(base, module),
+            Callsign::with_module(base, 'G'),
+            Callsign::with_module(base, module),
+        )
+    } else if repeater_call {
+        let base = requested.base();
+        (
+            requested,
+            Callsign::with_module(&base, 'G'),
+            Callsign::with_module(&base, module),
+        )
     } else {
-        requested
+        // A route to a person's callsign: xlxd refuses these. We accept and
+        // name our own gateway, with no module, as xlxd's routed form does.
+        (
+            requested,
+            Callsign::with_module(gateway_call, 'G'),
+            Callsign::with_module(gateway_call, ' '),
+        )
     };
-    let rpt1 = Callsign::with_module(gateway_call, 'G');
-    let rpt2 = Callsign::with_module(gateway_call, module);
 
     let mut out = req[..8].to_vec();
     out[2] |= 0x80;
@@ -389,9 +412,36 @@ mod tests {
         assert_eq!(r.len(), 36);
         assert_eq!((r[2], r[3]), (0x90, 0x00));
         assert_eq!(&r[8..16], b"XRF030 C");
-        assert_eq!(&r[16..24], b"KQ4WLR G");
-        assert_eq!(&r[24..32], b"KQ4WLR C");
+        // Same as xlxd: the requested repeater is its own gateway.
+        assert_eq!(&r[16..24], b"XRF030 G");
+        assert_eq!(&r[24..32], b"XRF030 C");
         assert_eq!(&r[32..], &[10, 0, 0, 5]);
+    }
+
+    #[test]
+    fn replies_to_bytes_captured_from_an_ic9700() {
+        // Morgan's IC-9700, firmware 1.50, TO = /XRF030C.
+        let presence =
+            hex::decode("00040000000000004b5134574c5220204b5134574c5220204b5134574c522054")
+                .unwrap();
+        let config = hex::decode("00041000000000005852463033302043").unwrap();
+        let ip = Ipv4Addr::new(192, 168, 50, 60);
+        assert_eq!(
+            hex::encode(presence_reply(&presence, ip)),
+            "00048000000000004b5134574c5220204b5134574c5220204b5134574c522054c0a8323c"
+        );
+        // xlxd's answer for its own module: UR, RPT1 = base + G, RPT2 = base + module.
+        assert_eq!(
+            config_reply(&config, "KQ4WLR", ip),
+            [
+                &[0x00, 0x04, 0x90, 0x00, 0, 0, 0, 0][..],
+                b"XRF030 C",
+                b"XRF030 G",
+                b"XRF030 C",
+                &[192, 168, 50, 60],
+            ]
+            .concat()
+        );
     }
 
     #[tokio::test]
