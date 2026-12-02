@@ -19,6 +19,7 @@ use dstar_engine::hosts::{
 use dstar_engine::icom::civ::{self, Reply};
 use dstar_engine::icom::radio::{connect, RadioConfig, RadioEvent, RadioHandle};
 use dstar_engine::net::local_ipv4_toward;
+use dstar_engine::playout::Playout;
 use dstar_engine::streams::{StreamEvent, StreamTracker};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
@@ -572,6 +573,10 @@ async fn event_loop(s: &Session, mut p: Parts) -> anyhow::Result<()> {
     let mut civ_addr = civ::IC9700_DEFAULT;
     let mut civ_ready = false;
     let mut ask_freq = true;
+    // Reflector audio is re-paced to one frame every 20 ms for the radio.
+    let mut playout = Playout::new();
+    let mut pace = tokio::time::interval(Duration::from_millis(5));
+    pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut closed = false;
     if p.seconds > 0 {
         info!("running for {} s (Ctrl+C to stop early)", p.seconds);
@@ -653,10 +658,31 @@ async fn event_loop(s: &Session, mut p: Parts) -> anyhow::Result<()> {
 
             ev = async { p.refl.as_mut().unwrap().events.recv().await }, if p.refl.is_some() => {
                 let Some(ev) = ev else { p.refl = None; continue };
-                let forward_to = if p.forward { p.g3.as_ref().map(|g| g.0.clone()) } else { None };
-                on_reflector_event(s, ev, forward_to).await;
+                let to_radio = p.forward && p.g3.is_some();
+                on_reflector_event(s, ev, to_radio.then_some(&mut playout));
+            }
+
+            _ = pace.tick(), if p.forward && p.g3.is_some() => {
+                let pkts = playout.poll(std::time::Instant::now());
+                if !pkts.is_empty() {
+                    let g = &p.g3.as_ref().unwrap().0;
+                    for pkt in pkts {
+                        if g.send_to_radio(&pkt).await && pkt.len() == 27 {
+                            s.report.lock().unwrap().frames_forwarded_to_radio += 1;
+                        }
+                    }
+                }
             }
         }
+    }
+    if p.forward {
+        let st = playout.stats;
+        let line = format!(
+            "playout to the radio: {} frames played, {} lost frames filled with silence, {} arrived too late, {} skipped to catch up",
+            st.played, st.filled, st.late, st.skipped
+        );
+        info!("{line}");
+        s.report.lock().unwrap().note(line);
     }
 
     if let Some(r) = &p.refl {
@@ -852,7 +878,7 @@ fn on_g3_event(s: &Session, ev: G3Event) {
     }
 }
 
-async fn on_reflector_event(s: &Session, ev: DExtraEvent, forward: Option<G3Handle>) {
+fn on_reflector_event(s: &Session, ev: DExtraEvent, playout: Option<&mut Playout>) {
     match ev {
         DExtraEvent::Linked => {
             info!("linked to the reflector");
@@ -867,19 +893,14 @@ async fn on_reflector_event(s: &Session, ev: DExtraEvent, forward: Option<G3Hand
             s.report.lock().unwrap().error(format!("reflector: {why}"));
         }
         DExtraEvent::Stream(ev) => stream_event(&mut s.report.lock().unwrap(), "reflector", ev),
-        DExtraEvent::Header { raw, .. } => {
-            if let Some(g) = forward {
-                // xlxd sends G3 headers five times for reliability.
-                for _ in 0..5 {
-                    g.send_to_radio(&raw).await;
-                }
+        DExtraEvent::Header { stream_id, raw } => {
+            if let (Some(pl), Some(Dsvt::Header { header, .. })) = (playout, Dsvt::parse(&raw)) {
+                pl.header(stream_id, &header, std::time::Instant::now());
             }
         }
         DExtraEvent::Voice(v) => {
-            if let Some(g) = forward {
-                if g.send_to_radio(&Dsvt::voice_packet(&v)).await {
-                    s.report.lock().unwrap().frames_forwarded_to_radio += 1;
-                }
+            if let Some(pl) = playout {
+                pl.voice(v, std::time::Instant::now());
             }
         }
         DExtraEvent::Unknown { len, hex } => {

@@ -26,6 +26,7 @@ pub mod health;
 pub mod hosts;
 pub mod icom;
 pub mod net;
+pub mod playout;
 pub mod streams;
 
 pub use callsign::Callsign;
