@@ -19,13 +19,15 @@ while true; do
   echo "  2  Terminal Mode: key up a few times while this runs (2 minutes)"
   echo "  3  Reflector: listen to XRF030 C (5 minutes)"
   echo "  4  Everything together, reflector audio plays on the radio (5 minutes)"
-  echo "  5  Quit"
+  echo "  5  Reflector scan: ask a dozen reflectors to answer (10 seconds)"
+  echo "  6  Quit"
   printf 'Pick a number: '; read -r choice
   case "$choice" in
     1) ./ic9700-diag radio --radio-ip "$RADIO_IP" --user "$ICOM_USER" --set-dv ;;
     2) ./ic9700-diag terminal --only-radio "$RADIO_IP" --seconds 120 ;;
     3) ./ic9700-diag reflector --reflector XRF030 --module C --seconds 300 ;;
     4) ./ic9700-diag all --radio-ip "$RADIO_IP" --user "$ICOM_USER" --set-dv --reflector XRF030 --module C --seconds 300 ;;
-    5) exit 0 ;;
+    5) ./ic9700-diag scan ;;
+    6) exit 0 ;;
   esac
 done

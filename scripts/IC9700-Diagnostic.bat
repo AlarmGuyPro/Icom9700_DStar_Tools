@@ -24,18 +24,20 @@ echo   1  Radio link: log in over the network and read the radio (30 seconds)
 echo   2  Terminal Mode: key up a few times while this runs (2 minutes)
 echo   3  Reflector: listen to XRF030 C (5 minutes)
 echo   4  Everything together, reflector audio plays on the radio (5 minutes)
-echo   5  Open the logs folder
-echo   6  Change radio IP or user name
-echo   7  Quit
+echo   5  Reflector scan: ask a dozen reflectors to answer (10 seconds)
+echo   6  Open the logs folder
+echo   7  Change radio IP or user name
+echo   8  Quit
 set "CHOICE="
 set /p CHOICE=Pick a number: 
 if "%CHOICE%"=="1" goto step1
 if "%CHOICE%"=="2" goto step2
 if "%CHOICE%"=="3" goto step3
 if "%CHOICE%"=="4" goto step4
-if "%CHOICE%"=="5" goto logs
-if "%CHOICE%"=="6" goto reset
-if "%CHOICE%"=="7" exit /b
+if "%CHOICE%"=="5" goto scan
+if "%CHOICE%"=="6" goto logs
+if "%CHOICE%"=="7" goto reset
+if "%CHOICE%"=="8" exit /b
 goto menu
 
 :step1
@@ -49,6 +51,9 @@ ic9700-diag.exe reflector --reflector XRF030 --module C --seconds 300
 goto done
 :step4
 ic9700-diag.exe all --radio-ip %RADIO_IP% --user "%ICOM_USER%" --set-dv --reflector XRF030 --module C --seconds 300
+goto done
+:scan
+ic9700-diag.exe scan
 goto done
 :logs
 if not exist ic9700-diag-logs mkdir ic9700-diag-logs

@@ -185,8 +185,8 @@ async fn start_reflector(s: &Session, r: &ReflectorArgs) -> anyhow::Result<DExtr
     Ok(dextra::link(cfg, s.capture.clone()).await?)
 }
 
-async fn lookup_host(name: &str) -> anyhow::Result<String> {
-    info!("looking up {name} in {PISTAR_DEXTRA_URL}");
+async fn download_hosts() -> anyhow::Result<BTreeMap<String, String>> {
+    info!("downloading {PISTAR_DEXTRA_URL}");
     let text = tokio::task::spawn_blocking(|| -> anyhow::Result<String> {
         Ok(ureq::get(PISTAR_DEXTRA_URL)
             .timeout(Duration::from_secs(15))
@@ -196,6 +196,96 @@ async fn lookup_host(name: &str) -> anyhow::Result<String> {
     .await??;
     let hosts = parse_host_list(&text);
     info!("host list has {} reflectors", hosts.len());
+    Ok(hosts)
+}
+
+/// Sends one link request to each reflector, waits for answers, then
+/// unlinks every one that answered.
+pub async fn scan(
+    s: &Session,
+    names: Vec<String>,
+    module: char,
+    callsign: String,
+) -> anyhow::Result<()> {
+    let hosts = download_hosts().await?;
+    let sock = dextra::bind_client_socket().await?;
+    let mut targets: Vec<(String, SocketAddr)> = vec![];
+    for name in names.iter().map(|n| n.trim().to_ascii_uppercase()) {
+        let Some(host) = hosts.get(&name) else {
+            warn!("{name}: not in the host list");
+            continue;
+        };
+        match (host.as_str(), dextra::DEXTRA_PORT)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut a| a.find(SocketAddr::is_ipv4))
+        {
+            Some(addr) => targets.push((name, addr)),
+            None => warn!("{name}: cannot resolve {host}"),
+        }
+    }
+    let cfg = |name: &str, addr| DExtraConfig {
+        callsign: callsign.to_ascii_uppercase(),
+        local_module: 'B',
+        reflector: name.to_string(),
+        module: module.to_ascii_uppercase(),
+        server: addr,
+    };
+    for attempt in 0..2 {
+        for (name, addr) in &targets {
+            let p = dextra::link_packet(&cfg(name, *addr), module.to_ascii_uppercase());
+            s.capture.record("dextra-scan", Dir::Tx, *addr, &p);
+            let _ = sock.send_to(&p, addr).await;
+        }
+        info!(
+            "sent link requests to {} reflectors (round {})",
+            targets.len(),
+            attempt + 1
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let mut answered: BTreeMap<String, String> = BTreeMap::new();
+    let mut buf = [0u8; 2048];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(Ok((n, from))) = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await
+    {
+        s.capture.record("dextra-scan", Dir::Rx, from, &buf[..n]);
+        let Some((name, _)) = targets.iter().find(|(_, a)| a.ip() == from.ip()) else {
+            info!("reply from unexpected address {from}");
+            continue;
+        };
+        let what = match dextra::classify(&buf[..n]) {
+            dextra::Reply::Ack => "ACK (link accepted)".to_string(),
+            dextra::Reply::Nak => "NAK (link refused)".to_string(),
+            dextra::Reply::Keepalive => "keepalive".to_string(),
+            dextra::Reply::Disconnected => "DISCONNECTED".to_string(),
+            dextra::Reply::Dv(_) => "voice traffic".to_string(),
+            dextra::Reply::Other => format!("{n} bytes: {}", hex::encode(&buf[..n.min(32)])),
+        };
+        answered.entry(name.clone()).or_insert(what);
+    }
+    for (name, addr) in &targets {
+        let unlink = dextra::link_packet(&cfg(name, *addr), ' ');
+        s.capture.record("dextra-scan", Dir::Tx, *addr, &unlink);
+        let _ = sock.send_to(&unlink, addr).await;
+    }
+    let mut r = s.report.lock().unwrap();
+    for (name, addr) in &targets {
+        let line = match answered.get(name) {
+            Some(what) => format!("{name} {addr}: answered, {what}"),
+            None => format!("{name} {addr}: no answer"),
+        };
+        info!("{line}");
+        r.note(line);
+    }
+    if answered.is_empty() && !targets.is_empty() {
+        r.error("no reflector answered: outbound UDP to port 30001, or the replies, are being blocked between this PC and the internet".to_string());
+    }
+    Ok(())
+}
+
+async fn lookup_host(name: &str) -> anyhow::Result<String> {
+    let hosts = download_hosts().await?;
     hosts
         .get(name)
         .cloned()

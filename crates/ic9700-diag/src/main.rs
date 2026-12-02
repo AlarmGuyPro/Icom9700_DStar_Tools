@@ -82,6 +82,23 @@ enum Cmd {
         #[arg(long, default_value_t = 0)]
         seconds: u64,
     },
+    /// Try a link request to several reflectors and report which answer.
+    /// Tells a dead reflector apart from a blocked network path.
+    Scan {
+        /// Reflectors to try. Defaults to a mix of busy XRF and XLX reflectors.
+        #[arg(
+            long,
+            value_delimiter = ',',
+            default_value = "XRF030,XRF757,XRF012,XRF002,XRF310,XLX307,XLX049,XLX020,XLX299,XLX262,XLX230,XLX000"
+        )]
+        reflectors: Vec<String>,
+        /// Module to ask for.
+        #[arg(long, default_value = "C")]
+        module: char,
+        /// Your callsign for the link requests.
+        #[arg(long = "link-callsign", default_value = "KQ4WLR")]
+        link_callsign: String,
+    },
     /// Replay a capture.jsonl from an earlier run and print stream health.
     Analyze { capture: PathBuf },
 }
@@ -174,6 +191,11 @@ fn main() -> anyhow::Result<()> {
                 no_forward,
                 seconds,
             } => run::all(&session, radio, term, refl, !no_forward, seconds).await,
+            Cmd::Scan {
+                reflectors,
+                module,
+                link_callsign,
+            } => run::scan(&session, reflectors, module, link_callsign).await,
             Cmd::Analyze { capture } => run::analyze(&session, &capture),
         }
     });

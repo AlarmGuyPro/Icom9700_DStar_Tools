@@ -103,8 +103,28 @@ impl DExtraHandle {
     }
 }
 
+/// Binds UDP 30001 locally when it is free, as ircDDBGateway and Pi-Star
+/// do (some older XRF servers answer to port 30001 whatever port we sent
+/// from), and falls back to any free port.
+pub async fn bind_client_socket() -> std::io::Result<UdpSocket> {
+    match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, DEXTRA_PORT)).await {
+        Ok(s) => {
+            info!("DExtra using local UDP port {DEXTRA_PORT}");
+            Ok(s)
+        }
+        Err(e) => {
+            let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
+            warn!(
+                "local UDP {DEXTRA_PORT} unavailable ({e}), using port {}",
+                s.local_addr()?.port()
+            );
+            Ok(s)
+        }
+    }
+}
+
 pub async fn link(cfg: DExtraConfig, capture: Capture) -> std::io::Result<DExtraHandle> {
-    let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
+    let sock = bind_client_socket().await?;
     let (stop_tx, stop_rx) = mpsc::channel(1);
     let (ev_tx, ev_rx) = mpsc::channel(1024);
     info!(reflector = %cfg.reflector, module = %cfg.module, server = %cfg.server, "linking (DExtra)");
