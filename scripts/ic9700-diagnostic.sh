@@ -3,8 +3,11 @@
 cd "$(dirname "$0")" || exit 1
 chmod +x ./ic9700-diag 2>/dev/null
 [ -f settings.sh ] && . ./settings.sh
-[ -z "$RADIO_IP" ] && printf 'Radio IP address (for example 192.168.1.50): ' && read -r RADIO_IP
-[ -z "$ICOM_USER" ] && printf 'Radio network user name: ' && read -r ICOM_USER
+# Test-build defaults: press Enter to keep them.
+[ -z "$RADIO_IP" ] && printf 'Radio IP address [192.168.50.57]: ' && read -r RADIO_IP
+[ -z "$RADIO_IP" ] && RADIO_IP=192.168.50.57
+[ -z "$ICOM_USER" ] && printf 'Radio network user name [KQ4WLR]: ' && read -r ICOM_USER
+[ -z "$ICOM_USER" ] && ICOM_USER=KQ4WLR
 printf 'RADIO_IP=%s\nICOM_USER=%s\n' "$RADIO_IP" "$ICOM_USER" > settings.sh
 printf 'Radio network password (not saved): '
 stty -echo 2>/dev/null; read -r ICOM_PASSWORD; stty echo 2>/dev/null; echo

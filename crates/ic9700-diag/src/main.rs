@@ -89,13 +89,13 @@ enum Cmd {
 #[derive(Args, Clone)]
 pub struct RadioArgs {
     /// The radio's IP address (MENU > SET > Network > IP Address).
-    #[arg(long)]
+    #[arg(long, default_value = "192.168.50.57")]
     pub radio_ip: Ipv4Addr,
     /// Control port (MENU > SET > Network > Control Port (UDP)).
     #[arg(long, default_value_t = 50001)]
     pub control_port: u16,
     /// Network user name (MENU > SET > Network > Network User1).
-    #[arg(long, env = "ICOM_USER")]
+    #[arg(long, env = "ICOM_USER", default_value = "KQ4WLR")]
     pub user: String,
     /// Network password. Safer to set the ICOM_PASSWORD environment variable.
     #[arg(long, env = "ICOM_PASSWORD", hide_env_values = true)]
