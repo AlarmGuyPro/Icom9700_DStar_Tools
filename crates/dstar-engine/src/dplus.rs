@@ -86,6 +86,9 @@ pub fn classify(d: &[u8]) -> Reply<'_> {
     }
     match d.len() {
         3 => Reply::Poll,
+        // A per-stream status the REF server sends after each transmission
+        // (`0A C0 0B 01` + stream id + counters). Nothing to act on.
+        10 if d[..4] == [0x0A, 0xC0, 0x0B, 0x01] => Reply::Poll,
         5 if d[4] == 0x01 => Reply::Connected,
         5 => Reply::Disconnected,
         8 if &d[4..8] == b"OKRW" => Reply::Accepted,
@@ -339,6 +342,14 @@ mod tests {
             Reply::Refused(_)
         ));
         assert!(matches!(classify(&POLL), Reply::Poll));
+        let end = hex::decode("20804453565420000000200002016c97409e8d3288261a3f61e855555555c87a")
+            .unwrap();
+        match classify(&end) {
+            Reply::Dv(Dsvt::Voice { voice, .. }, _) => assert!(voice.last),
+            _ => panic!("end frame not recognised"),
+        }
+        let status = hex::decode("0ac00b016c97b5020000").unwrap();
+        assert!(matches!(classify(&status), Reply::Poll));
     }
 
     #[test]

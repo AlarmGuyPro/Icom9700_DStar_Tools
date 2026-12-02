@@ -936,10 +936,17 @@ pub fn analyze(s: &Session, path: &Path) -> anyhow::Result<()> {
         last = at;
         let source = match (rec.link.as_str(), rec.dir) {
             ("g3-dv", Dir::Rx) => "radio",
-            ("dextra", Dir::Rx) => "reflector",
+            ("dextra", Dir::Rx) | ("dplus", Dir::Rx) => "reflector",
             _ => continue,
         };
-        let Some(pkt) = Dsvt::parse(&rec.bytes()) else {
+        let bytes = rec.bytes();
+        // DPlus puts a two-byte length prefix before each DSVT packet.
+        let dsvt = if rec.link == "dplus" && bytes.len() > 2 {
+            &bytes[2..]
+        } else {
+            &bytes[..]
+        };
+        let Some(pkt) = Dsvt::parse(dsvt) else {
             continue;
         };
         let tr = trackers.entry(source.into()).or_default();

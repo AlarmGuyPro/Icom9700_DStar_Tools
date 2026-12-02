@@ -20,7 +20,8 @@ pub fn descramble(data: &[u8; 3]) -> [u8; 3] {
 /// Assembles the text message from a stream's slow data.
 #[derive(Default, Debug, Clone)]
 pub struct SlowDataDecoder {
-    half: Option<[u8; 3]>,
+    /// The first half of a block and the frame counter it came in.
+    half: Option<(u8, [u8; 3])>,
     text: [u8; 20],
     have: [bool; 4],
 }
@@ -41,9 +42,15 @@ impl SlowDataDecoder {
             return;
         }
         let d = descramble(data);
+        // Blocks are frames (1,2), (3,4) ... (19,20). Pair by counter, not
+        // by arrival, so a lost frame drops one block instead of shifting
+        // every block after it.
+        if seq % 2 == 1 {
+            self.half = Some((seq, d));
+            return;
+        }
         match self.half.take() {
-            None => self.half = Some(d),
-            Some(first) => {
+            Some((s1, first)) if s1 + 1 == seq => {
                 let block = [first[0], first[1], first[2], d[0], d[1], d[2]];
                 if block[0] & 0xF0 == 0x40 {
                     let idx = (block[0] & 0x0F) as usize;
@@ -53,6 +60,7 @@ impl SlowDataDecoder {
                     }
                 }
             }
+            _ => {}
         }
     }
 
@@ -106,5 +114,34 @@ mod tests {
             seq += 2;
         }
         assert_eq!(dec.text().as_deref(), Some("Hello from IC-9700"));
+    }
+
+    #[test]
+    fn a_lost_frame_does_not_shift_later_blocks() {
+        let msg = b"Tokoroa New Zealand ";
+        let mut dec = SlowDataDecoder::new();
+        let blocks: Vec<[u8; 6]> = (0..4)
+            .map(|i| {
+                let mut b = [0x40 | i as u8, 0, 0, 0, 0, 0];
+                b[1..].copy_from_slice(&msg[i * 5..i * 5 + 5]);
+                b
+            })
+            .collect();
+        // First pass: the second half of block 1 (frame 4) is lost.
+        for (i, b) in blocks.iter().enumerate() {
+            let seq = 1 + 2 * i as u8;
+            dec.push(seq, &scramble([b[0], b[1], b[2]]));
+            if seq != 3 {
+                dec.push(seq + 1, &scramble([b[3], b[4], b[5]]));
+            }
+        }
+        assert_eq!(dec.text(), None);
+        // The next superframe repeats the message and fills the gap.
+        for (i, b) in blocks.iter().enumerate() {
+            let seq = 1 + 2 * i as u8;
+            dec.push(seq, &scramble([b[0], b[1], b[2]]));
+            dec.push(seq + 1, &scramble([b[3], b[4], b[5]]));
+        }
+        assert_eq!(dec.text().as_deref(), Some("Tokoroa New Zealand"));
     }
 }

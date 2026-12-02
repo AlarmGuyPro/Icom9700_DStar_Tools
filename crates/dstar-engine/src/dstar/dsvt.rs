@@ -70,7 +70,9 @@ impl Dsvt {
                     crc_ok,
                 })
             }
-            (0x20, DSVT_VOICE_PACKET_LEN) => {
+            // DPlus sends the last frame as a 30-byte packet (an end
+            // pattern plus padding), so accept anything at least this long.
+            (0x20, n) if n >= DSVT_VOICE_PACKET_LEN => {
                 let mut ambe = [0u8; AMBE_LEN];
                 ambe.copy_from_slice(&b[15..24]);
                 let mut slow_data = [0u8; SLOW_DATA_LEN];
