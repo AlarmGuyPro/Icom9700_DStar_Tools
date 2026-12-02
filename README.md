@@ -6,19 +6,37 @@ D-STAR Terminal Mode with Internal Gateway, and this app is its gateway on
 your LAN. All audio stays on the radio. No USB cable, no hotspot, and no
 router port forwarding.
 
-**Status: stage 1, diagnostic build.** Nothing here has been tested against a
-real radio yet. The first job is to prove, on a real IC-9700, the parts that
-are reverse engineered:
+**Status: stage 2, first test build of the desktop app (listen only).** The
+stage 1 diagnostic proved every protocol piece on a real IC-9700 (firmware
+1.50): the LAN login and CI-V, the Terminal Mode gateway, DPlus and DExtra
+reflector links, and reflector audio played on the radio.
 
-1. logging in to the radio's network control port and talking CI-V over the LAN,
-2. the radio registering with this PC as its Terminal Mode gateway and
-   streaming voice to it,
-3. both of those working at the same time on one Ethernet port, and
-4. a listen-only link to a reflector (REF over DPlus, or XRF/XLX over
-   DExtra), with that audio played on the radio.
+## The desktop app
 
-The desktop app (Tauri UI with the reflector list, setup and debug pages)
-comes after the diagnostic confirms the protocol work.
+`app/` is a Tauri app with four pages:
+
+* **Listen:** who is talking now (callsign, suffix and text message, kept on
+  screen after they stop), a reflector picker with good first stops,
+  favourites and search across every REF, XRF and XLX reflector, and a
+  recently heard list.
+* **Setup:** radio address, network user and password (kept in the system
+  keychain), callsign, and a step-by-step guide to the radio settings the app
+  can't change itself, with the exact menu paths and values. Each step turns
+  green once the app can see it is right. Also the reflector list sources,
+  with a download button and automatic refresh.
+* **Status:** app version, radio model, firmware, mode, the gateway and the
+  reflector link.
+* **Debug:** lost frames and jitter for every transmission, playout to the
+  radio, and the log (log files older than 14 days are deleted).
+
+When the app closes it unlinks, puts the radio's mode back to what it was,
+and logs out. If it crashed, the old mode is put back the next time it
+connects. Terminal Mode itself has to be turned off on the radio, and the
+app says how when you close it.
+
+Each push builds installers for Windows, macOS and Linux (the
+`ic9700-dstar-app-<OS>` artifact on the Actions run). To build it yourself:
+`cd app && npm install && npx tauri build`.
 
 ## Layout
 
@@ -26,6 +44,8 @@ comes after the diagnostic confirms the protocol work.
 | --- | --- |
 | `crates/dstar-engine` | The protocol engine, as a library. Radio control over LAN (`icom`), the Terminal Mode gateway (`g3`), the DExtra reflector client (`dextra`), D-STAR packet formats (`dstar`), stream health (`health`, `streams`), packet capture (`capture`). |
 | `crates/ic9700-diag` | The command-line diagnostic tool that drives the engine against a real radio and writes logs to send back. |
+| `app/src-tauri` | The desktop app's Rust side: settings, keychain, logs, and the commands the UI calls. The engine's `service` module does the work. |
+| `app/ui` | The desktop app's interface (plain HTML, CSS and JavaScript). |
 
 ## Getting the diagnostic tool
 

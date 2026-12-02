@@ -19,14 +19,17 @@
 pub mod callsign;
 pub mod capture;
 pub mod dextra;
+pub mod directory;
 pub mod dplus;
 pub mod dstar;
 pub mod g3;
 pub mod health;
 pub mod hosts;
 pub mod icom;
+pub mod linker;
 pub mod net;
 pub mod playout;
+pub mod service;
 pub mod streams;
 
 pub use callsign::Callsign;

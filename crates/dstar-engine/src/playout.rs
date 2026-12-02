@@ -39,7 +39,7 @@ pub const AMBE_SILENCE: [u8; 9] = [0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x6
 /// Slow-data filler (0x66 0x66 0x66, scrambled).
 pub const SLOW_FILLER: [u8; 3] = [0x16, 0x29, 0xF5];
 
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct PlayoutStats {
     pub played: u64,
     pub filled: u64,

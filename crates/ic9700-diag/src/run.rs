@@ -648,7 +648,11 @@ async fn event_loop(s: &Session, mut p: Parts) -> anyhow::Result<()> {
             _ = hint.tick(), if p.g3.is_some() => {
                 let r = s.report.lock().unwrap();
                 if r.terminal_packets_from_anyone == 0 {
-                    warn!("nothing has reached the gateway ports yet. Check the radio is in Terminal Mode (FROM shows \"Terminal Mode (Int)\"), its gateway server is this PC's address, and key up with TO set to a /callsign route");
+                    if p.forward {
+                        info!("the radio hasn't contacted the gateway yet. That's normal while only listening: the radio only contacts it when you key up. Reflector audio is still sent to the radio.");
+                    } else {
+                        warn!("nothing has reached the gateway ports yet. Check the radio is in Terminal Mode (FROM shows \"Terminal Mode (Int)\"), its gateway server is this PC's address, and key up with TO set to a /callsign route");
+                    }
                 }
             }
 
@@ -922,6 +926,7 @@ fn stream_event(r: &mut crate::report::Report, source: &str, ev: StreamEvent) {
             ),
             None => info!("{source} stream {stream_id:04X} started without a header (joined late)"),
         },
+        StreamEvent::Text { .. } => {}
         StreamEvent::End {
             stream_id,
             header,

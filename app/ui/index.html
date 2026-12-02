@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IC-9700 D-STAR</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">IC-9700 D-STAR</div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="listen">Listen</button>
+      <button class="tab" data-tab="setup">Setup</button>
+      <button class="tab" data-tab="status">Status</button>
+      <button class="tab" data-tab="debug">Debug</button>
+    </nav>
+    <div class="pills">
+      <span id="pill-radio" class="pill">Radio: off</span>
+      <span id="pill-refl" class="pill">Not linked</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- LISTEN -->
+    <section id="tab-listen" class="page active">
+      <div class="grid">
+        <div class="col">
+          <div class="card now" id="now">
+            <div class="label" id="now-label">Nobody has talked yet</div>
+            <a href="#" class="call" id="now-call">—</a>
+            <div class="suffix" id="now-suffix"></div>
+            <div class="text" id="now-text"></div>
+            <div class="meta" id="now-meta"></div>
+          </div>
+
+          <div class="card">
+            <div class="linkbar">
+              <div class="current">
+                <div class="label">Reflector</div>
+                <div class="big" id="sel-name">Choose one below</div>
+                <div class="muted small" id="sel-detail"></div>
+              </div>
+              <label class="module">Module
+                <select id="sel-module"></select>
+              </label>
+              <button id="btn-link" class="primary">Link</button>
+            </div>
+            <div class="msg" id="link-msg"></div>
+          </div>
+
+          <div class="card">
+            <h3>Recently heard</h3>
+            <table class="heard">
+              <thead><tr><th>Time</th><th>Callsign</th><th>Message</th><th>Length</th><th>Loss</th></tr></thead>
+              <tbody id="heard-body"><tr><td colspan="5" class="muted">Nothing yet.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="col">
+          <div class="card">
+            <input id="search" type="search" placeholder="Search reflectors, e.g. REF030 or XLX307" autocomplete="off">
+            <h3>Good first stops</h3>
+            <p class="muted small">Busy places where you are likely to hear someone.</p>
+            <ul class="picks" id="first-stops"></ul>
+            <h3>Favourites</h3>
+            <ul class="picks" id="favourites"><li class="muted small">Star a reflector to keep it here.</li></ul>
+            <h3>All reflectors <span class="muted small" id="all-count"></span></h3>
+            <ul class="picks scroll" id="all"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETUP -->
+    <section id="tab-setup" class="page">
+      <div class="grid">
+        <div class="col">
+          <div class="card">
+            <h3>Your radio and callsign</h3>
+            <form id="settings-form" class="form">
+              <label>Radio IP address <input name="radio_ip" placeholder="192.168.1.50" required></label>
+              <label>Network user name <input name="radio_user" placeholder="as set on the radio"></label>
+              <label>Network password <input name="password" type="password" placeholder="leave blank to keep the saved one"></label>
+              <label class="check"><input type="checkbox" name="remember_password"> Remember the password (kept in this computer's keychain)</label>
+              <label>Your callsign <input name="callsign" placeholder="e.g. KQ4WLR"></label>
+              <label>Radio firmware version <input name="firmware" placeholder="e.g. 1.50"></label>
+              <details>
+                <summary>More options</summary>
+                <label>Module you appear as on XRF/XLX <input name="local_module" maxlength="1"></label>
+                <label class="check"><input type="checkbox" name="set_dv"> Switch the radio to DV when connecting (and back when closing)</label>
+                <label class="check"><input type="checkbox" name="auto_connect"> Connect to the radio when the app starts</label>
+                <label>Download new reflector lists every <input name="list_refresh_days" type="number" min="0" max="90" class="narrow"> days (0 = only by hand)</label>
+                <label class="check"><input type="checkbox" name="record_packets"> Record every packet to the log folder for troubleshooting (takes effect after a restart)</label>
+              </details>
+              <div class="row">
+                <button type="submit" class="primary">Save</button>
+                <button type="button" id="btn-connect">Connect to radio</button>
+              </div>
+              <div class="msg" id="settings-msg"></div>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>Reflector lists</h3>
+            <p class="muted small">Addresses are merged from every list below and each one is tried until a reflector answers.</p>
+            <table class="plain"><tbody id="sources"></tbody></table>
+            <div class="row"><button id="btn-refresh">Download lists now</button></div>
+            <p class="muted small">To add an address by hand, put a line such as <code>XRF030 xrf030.example.org</code> in <code id="extra-file"></code>.</p>
+          </div>
+        </div>
+
+        <div class="col">
+          <div class="card">
+            <h3>Radio setup, step by step</h3>
+            <p class="muted small">The app sets what it can over the network. For everything else, here is exactly what to set on the radio. Each step turns green when the app can see it is right. Menu names are as on firmware 1.50.</p>
+            <ol class="steps" id="steps"></ol>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STATUS -->
+    <section id="tab-status" class="page">
+      <div class="grid">
+        <div class="card col"><h3>App and radio</h3><table class="plain"><tbody id="status-radio"></tbody></table></div>
+        <div class="card col"><h3>Gateway and reflector</h3><table class="plain"><tbody id="status-link"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- DEBUG -->
+    <section id="tab-debug" class="page">
+      <div class="card">
+        <h3>Stream health</h3>
+        <p class="muted small">Lost frames and jitter for each transmission heard. Under 2% loss sounds clean.</p>
+        <table class="heard">
+          <thead><tr><th>Time</th><th>From</th><th>Callsign</th><th>Frames</th><th>Lost</th><th>Jitter</th></tr></thead>
+          <tbody id="health-body"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3>Playout to the radio</h3>
+        <table class="plain"><tbody id="playout"></tbody></table>
+      </div>
+      <div class="card">
+        <div class="row between">
+          <h3>Log</h3>
+          <button id="btn-logs">Open log folder</button>
+        </div>
+        <p class="muted small">Logs older than 14 days are deleted automatically. <span id="log-dir"></span></p>
+        <pre class="log" id="log"></pre>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal" id="close-modal" hidden>
+    <div class="dialog">
+      <h3>Before you close</h3>
+      <p>The app will now unlink the reflector, put the radio's mode back to how it was, and log out of the radio.</p>
+      <p><strong>One step is yours:</strong> the radio stays in Terminal Mode until you take it out. On the radio, press <b>MENU</b>, open <b>DV GW</b> (page 2), and choose the option that returns it to normal operation. Until then the radio's own D-STAR features (DR mode, repeaters) won't work.</p>
+      <div class="row end">
+        <button id="close-cancel">Keep running</button>
+        <button id="close-ok" class="primary">Close the app</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -106,6 +106,11 @@ impl G3Handle {
     pub async fn radio(&self) -> Option<Ipv4Addr> {
         *self.radio.lock().await
     }
+
+    /// Sets the radio to send to before it has registered.
+    pub async fn set_radio(&self, ip: Ipv4Addr) {
+        *self.radio.lock().await = Some(ip);
+    }
 }
 
 /// Binds the three ports and starts serving.

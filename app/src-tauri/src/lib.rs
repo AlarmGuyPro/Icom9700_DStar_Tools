@@ -1,0 +1,440 @@
+//! The desktop app: a Tauri shell around `dstar_engine::service`.
+//!
+//! The web UI (in `app/ui`) calls the commands below and listens for the
+//! `status`, `heard` and `note` events.
+
+mod logs;
+mod settings;
+
+use std::collections::VecDeque;
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use dstar_engine::capture::Capture;
+use dstar_engine::directory::{Directory, ReflectorEntry, SourceStatus, EXTRA_FILE};
+use dstar_engine::linker::LinkRequest;
+use dstar_engine::net::local_ipv4_toward;
+use dstar_engine::service::{self, Command, Heard, RadioSettings, ServiceEvent, Status};
+use serde::Serialize;
+use tauri::{Emitter, Manager, State};
+use tokio::sync::mpsc;
+use tracing::{info, warn};
+
+use settings::Settings;
+
+const HEARD_KEEP: usize = 100;
+const NOTES_KEEP: usize = 300;
+
+struct Shared {
+    status: Status,
+    heard: VecDeque<Heard>,
+    notes: VecDeque<String>,
+}
+
+struct AppState {
+    commands: mpsc::Sender<Command>,
+    shared: Arc<Mutex<Shared>>,
+    directory: Arc<Mutex<Directory>>,
+    settings: Mutex<Settings>,
+    config_dir: PathBuf,
+    cache_dir: PathBuf,
+    log_dir: PathBuf,
+}
+
+type Res<T> = Result<T, String>;
+
+#[derive(Serialize)]
+struct Snapshot {
+    app_version: &'static str,
+    status: Status,
+    heard: Vec<Heard>,
+    notes: Vec<String>,
+    log_lines: Vec<String>,
+    log_dir: String,
+}
+
+#[tauri::command]
+fn get_snapshot(state: State<'_, AppState>) -> Snapshot {
+    let sh = state.shared.lock().unwrap();
+    Snapshot {
+        app_version: env!("CARGO_PKG_VERSION"),
+        status: sh.status.clone(),
+        heard: sh.heard.iter().cloned().collect(),
+        notes: sh.notes.iter().cloned().collect(),
+        log_lines: logs::recent(),
+        log_dir: state.log_dir.display().to_string(),
+    }
+}
+
+#[derive(Serialize)]
+struct SettingsView {
+    settings: Settings,
+    password_saved: bool,
+    pc_ip: Option<String>,
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> SettingsView {
+    let s = state.settings.lock().unwrap().clone();
+    let pc_ip = s
+        .radio_ip
+        .parse::<Ipv4Addr>()
+        .ok()
+        .and_then(|ip| local_ipv4_toward(ip).ok())
+        .map(|ip| ip.to_string());
+    let password_saved = s.remember_password && settings::load_password(&s.radio_user).is_some();
+    SettingsView {
+        settings: s,
+        password_saved,
+        pc_ip,
+    }
+}
+
+#[tauri::command]
+fn save_settings(
+    state: State<'_, AppState>,
+    settings: Settings,
+    password: Option<String>,
+) -> Res<()> {
+    let mut s = settings;
+    s.normalise();
+    if s.radio_ip.parse::<Ipv4Addr>().is_err() {
+        return Err(format!("\"{}\" is not an IPv4 address", s.radio_ip));
+    }
+    if let Some(p) = password.filter(|p| !p.is_empty()) {
+        if s.remember_password {
+            settings::store_password(&s.radio_user, &p)?;
+        }
+        settings::set_session_password(p);
+    }
+    if !s.remember_password {
+        settings::forget_password(&s.radio_user);
+    }
+    s.save(&state.config_dir).map_err(|e| e.to_string())?;
+    *state.settings.lock().unwrap() = s;
+    Ok(())
+}
+
+#[tauri::command]
+async fn connect_radio(state: State<'_, AppState>, password: Option<String>) -> Res<()> {
+    let s = state.settings.lock().unwrap().clone();
+    let ip: Ipv4Addr = s
+        .radio_ip
+        .parse()
+        .map_err(|_| "set the radio's IP address on the Setup page first".to_string())?;
+    if let Some(p) = password.clone().filter(|p| !p.is_empty()) {
+        settings::set_session_password(p);
+    }
+    let password = settings::password_for(&s.radio_user)
+        .ok_or_else(|| "enter the radio's network password".to_string())?;
+    state
+        .commands
+        .send(Command::ConnectRadio(RadioSettings {
+            ip,
+            user: s.radio_user.clone(),
+            password,
+            callsign: s.callsign.clone(),
+            set_dv: s.set_dv,
+            restore_mode: s.restore_mode,
+        }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn disconnect_radio(state: State<'_, AppState>) -> Res<()> {
+    state
+        .commands
+        .send(Command::DisconnectRadio)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn link(state: State<'_, AppState>, name: String, module: String) -> Res<()> {
+    let module = module
+        .trim()
+        .chars()
+        .next()
+        .filter(|c| c.is_ascii_alphabetic())
+        .ok_or("choose a module letter")?
+        .to_ascii_uppercase();
+    let name = name.trim().to_ascii_uppercase();
+    let (callsign, local_module) = {
+        let mut s = state.settings.lock().unwrap();
+        s.last_reflector = Some(format!("{name} {module}"));
+        let _ = s.save(&state.config_dir);
+        (s.callsign.clone(), s.local_module)
+    };
+    if callsign.is_empty() {
+        return Err("enter your callsign on the Setup page first".into());
+    }
+    let hosts = state.directory.lock().unwrap().candidates(&name);
+    state
+        .commands
+        .send(Command::Link(LinkRequest {
+            name,
+            module,
+            callsign,
+            local_module,
+            hosts,
+        }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn unlink(state: State<'_, AppState>) -> Res<()> {
+    state
+        .commands
+        .send(Command::Unlink)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct DirectoryView {
+    reflectors: Vec<ReflectorEntry>,
+    sources: Vec<SourceStatus>,
+    extra_file: String,
+}
+
+fn directory_view(state: &AppState) -> DirectoryView {
+    let d = state.directory.lock().unwrap();
+    DirectoryView {
+        reflectors: d.list(),
+        sources: d.sources.clone(),
+        extra_file: state.cache_dir.join(EXTRA_FILE).display().to_string(),
+    }
+}
+
+#[tauri::command]
+fn get_directory(state: State<'_, AppState>) -> DirectoryView {
+    directory_view(&state)
+}
+
+#[tauri::command]
+async fn refresh_directory(state: State<'_, AppState>) -> Res<DirectoryView> {
+    let cache = state.cache_dir.clone();
+    let fresh = tokio::task::spawn_blocking(move || {
+        let mut d = Directory::load(&cache);
+        d.refresh();
+        d
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    *state.directory.lock().unwrap() = fresh;
+    Ok(directory_view(&state))
+}
+
+#[tauri::command]
+fn set_favourite(state: State<'_, AppState>, entry: String, on: bool) -> Res<Vec<String>> {
+    let mut s = state.settings.lock().unwrap();
+    let entry = entry.trim().to_ascii_uppercase();
+    s.favourites.retain(|f| *f != entry);
+    if on {
+        s.favourites.push(entry);
+    }
+    s.save(&state.config_dir).map_err(|e| e.to_string())?;
+    Ok(s.favourites.clone())
+}
+
+#[tauri::command]
+fn open_qrz(app: tauri::AppHandle, callsign: String) -> Res<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let call: String = callsign
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if call.is_empty() {
+        return Ok(());
+    }
+    app.opener()
+        .open_url(format!("https://www.qrz.com/db/{call}"), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_log_folder(app: tauri::AppHandle, state: State<'_, AppState>) -> Res<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_path(state.log_dir.display().to_string(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Unlinks, puts the radio back to how it was, logs out, then exits.
+#[tauri::command]
+async fn quit_app(app: tauri::AppHandle, state: State<'_, AppState>) -> Res<()> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if state
+        .commands
+        .send(Command::Shutdown(Some(tx)))
+        .await
+        .is_ok()
+    {
+        let _ = tokio::time::timeout(Duration::from_secs(5), rx).await;
+    }
+    info!("closing");
+    app.exit(0);
+    Ok(())
+}
+
+fn start_service(app: &tauri::AppHandle, capture: Capture) -> mpsc::Sender<Command> {
+    // The service spawns its tasks on Tauri's tokio runtime.
+    let handle = tauri::async_runtime::block_on(async { service::start(capture) });
+    let mut events = handle.events;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(ev) = events.recv().await {
+            let state = app.state::<AppState>();
+            match ev {
+                ServiceEvent::Status(s) => {
+                    state.shared.lock().unwrap().status = s.clone();
+                    let _ = app.emit("status", s);
+                }
+                ServiceEvent::Heard(h) => {
+                    {
+                        let mut sh = state.shared.lock().unwrap();
+                        sh.heard
+                            .retain(|x| !(x.source == h.source && x.stream_id == h.stream_id));
+                        sh.heard.push_front(h.clone());
+                        sh.heard.truncate(HEARD_KEEP);
+                    }
+                    let _ = app.emit("heard", h);
+                }
+                ServiceEvent::RestoreMode(m) => {
+                    let mut s = state.settings.lock().unwrap();
+                    s.restore_mode = m;
+                    let _ = s.save(&state.config_dir);
+                }
+                ServiceEvent::Note(n) => {
+                    {
+                        let mut sh = state.shared.lock().unwrap();
+                        sh.notes.push_front(n.clone());
+                        sh.notes.truncate(NOTES_KEEP);
+                    }
+                    let _ = app.emit("note", n);
+                }
+            }
+        }
+    });
+    handle.commands
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let config_dir = app.path().app_config_dir()?;
+            let cache_dir = app.path().app_cache_dir()?.join("reflectors");
+            let log_dir = app.path().app_log_dir()?;
+            std::fs::create_dir_all(&config_dir)?;
+            std::fs::create_dir_all(&cache_dir)?;
+            logs::init(&log_dir);
+            info!("IC-9700 D-STAR {} starting", env!("CARGO_PKG_VERSION"));
+
+            let settings = Settings::load(&config_dir);
+            let capture = if settings.record_packets {
+                let path = log_dir.join(format!(
+                    "capture-{}.jsonl",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0)
+                ));
+                Capture::to_file(&path).unwrap_or_else(|e| {
+                    warn!("cannot record packets: {e}");
+                    Capture::disabled()
+                })
+            } else {
+                Capture::disabled()
+            };
+            let directory = Arc::new(Mutex::new(Directory::load(&cache_dir)));
+            let refresh_days = settings.list_refresh_days;
+            let auto_connect = settings.auto_connect;
+            let commands = start_service(app.handle(), capture);
+            app.manage(AppState {
+                commands,
+                shared: Arc::new(Mutex::new(Shared {
+                    status: Status::default(),
+                    heard: VecDeque::new(),
+                    notes: VecDeque::new(),
+                })),
+                directory: directory.clone(),
+                settings: Mutex::new(settings),
+                config_dir,
+                cache_dir: cache_dir.clone(),
+                log_dir,
+            });
+
+            // Refresh the reflector lists in the background when they are old.
+            if refresh_days > 0 {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let stale = directory
+                        .lock()
+                        .unwrap()
+                        .is_stale(Duration::from_secs(refresh_days as u64 * 86_400));
+                    if stale {
+                        info!("reflector lists are older than {refresh_days} days, refreshing");
+                        let fresh = tokio::task::spawn_blocking(move || {
+                            let mut d = Directory::load(&cache_dir);
+                            d.refresh();
+                            d
+                        })
+                        .await;
+                        if let Ok(fresh) = fresh {
+                            *directory.lock().unwrap() = fresh;
+                            let _ = handle.emit("directory", ());
+                        }
+                    }
+                });
+            }
+
+            if auto_connect {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = handle.state::<AppState>();
+                    if let Err(e) = connect_radio(state, None).await {
+                        warn!("auto connect: {e}");
+                    }
+                });
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot,
+            get_settings,
+            save_settings,
+            connect_radio,
+            disconnect_radio,
+            link,
+            unlink,
+            get_directory,
+            refresh_directory,
+            set_favourite,
+            quit_app,
+            open_qrz,
+            open_log_folder,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building the app")
+        .run(|app, event| {
+            // Closing the window goes through quit_app (from the UI) so the
+            // radio is put back first. This catches other ways out.
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = handle.state::<AppState>();
+                    let _ = quit_app(handle.clone(), state).await;
+                });
+            }
+        });
+}
