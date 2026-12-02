@@ -162,7 +162,8 @@ pub struct ReflectorArgs {
     /// Reflector module letter.
     #[arg(long, default_value = "A")]
     pub module: char,
-    /// Reflector host name or IP. Looked up in the Pi-Star DExtra host list when not given.
+    /// Reflector host name or IP (several may be given, separated by commas).
+    /// When not given, every address in the Pi-Star, XLX and bundled lists is tried.
     #[arg(long)]
     pub host: Option<String>,
     /// Module letter you appear as on the reflector.

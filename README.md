@@ -125,7 +125,13 @@ Useful extras:
 * `--civ 1a050001` sends any CI-V command and logs the reply (hex, without
   the `FE FE`/address/`FD` wrapper). Repeatable.
 * `--host` (reflector, all) gives the reflector address directly instead of
-  looking it up in the Pi-Star host list.
+  looking it up. Several can be given, separated by commas.
+* Reflector addresses come from several lists merged together: a
+  `reflectors-extra.txt` file in the folder you run from (yours, checked
+  first), Pi-Star's DExtra list, the XLX directory, and ircDDBGateway's list
+  bundled with the tool. Every address found is tried, host names first, and
+  the one that accepts the link is used. To add one by hand, put a line such
+  as `XRF030 xrf030.example.org` in `reflectors-extra.txt`.
 * `--no-audio` (radio, all) skips asking the radio for its audio stream, to
   test whether the radio needs it.
 * `-v` shows debug detail on screen too.

@@ -11,7 +11,7 @@ use dstar_engine::capture::{read_capture, Dir};
 use dstar_engine::dextra::{self, DExtraConfig, DExtraEvent, DExtraHandle};
 use dstar_engine::dstar::Dsvt;
 use dstar_engine::g3::{self, G3Config, G3Event, G3Handle};
-use dstar_engine::hosts::{parse_host_list, PISTAR_DEXTRA_URL};
+use dstar_engine::hosts::{HostBook, BUNDLED_DEXTRA, PISTAR_DEXTRA_URL, XLX_API_URL};
 use dstar_engine::icom::civ::{self, Reply};
 use dstar_engine::icom::radio::{connect, RadioConfig, RadioEvent, RadioHandle};
 use dstar_engine::net::local_ipv4_toward;
@@ -161,96 +161,163 @@ async fn start_terminal(
 
 async fn start_reflector(s: &Session, r: &ReflectorArgs) -> anyhow::Result<DExtraHandle> {
     let name = r.reflector.to_ascii_uppercase();
+    let module = r.module.to_ascii_uppercase();
     {
         let mut rep = s.report.lock().unwrap();
-        rep.reflector = Some(format!("{name} {}", r.module.to_ascii_uppercase()));
+        rep.reflector = Some(format!("{name} {module}"));
         rep.reflector_linked = Some(false);
     }
-    let host = match &r.host {
-        Some(h) => h.clone(),
-        None => lookup_host(&name).await?,
+    let hosts: Vec<String> = match &r.host {
+        Some(h) => h
+            .split(',')
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+            .collect(),
+        None => {
+            let c = load_hosts(s).await.candidates(&name);
+            if c.is_empty() {
+                bail!("{name} is not in any reflector list; pass --host");
+            }
+            c
+        }
     };
-    let server = (host.as_str(), dextra::DEXTRA_PORT)
-        .to_socket_addrs()
-        .with_context(|| format!("resolving {host}"))?
-        .find(SocketAddr::is_ipv4)
-        .with_context(|| format!("{host} has no IPv4 address"))?;
-    let cfg = DExtraConfig {
+    let addrs = resolve_all(&hosts);
+    if addrs.is_empty() {
+        bail!(
+            "none of the addresses for {name} resolve: {}",
+            hosts.join(", ")
+        );
+    }
+    let cfg = |server| DExtraConfig {
         callsign: r.link_callsign.to_ascii_uppercase(),
         local_module: r.local_module.to_ascii_uppercase(),
-        reflector: name,
-        module: r.module.to_ascii_uppercase(),
+        reflector: name.clone(),
+        module,
         server,
     };
-    Ok(dextra::link(cfg, s.capture.clone()).await?)
-}
-
-async fn download_hosts() -> anyhow::Result<BTreeMap<String, String>> {
-    info!("downloading {PISTAR_DEXTRA_URL}");
-    let text = tokio::task::spawn_blocking(|| -> anyhow::Result<String> {
-        Ok(ureq::get(PISTAR_DEXTRA_URL)
-            .timeout(Duration::from_secs(15))
-            .call()?
-            .into_string()?)
-    })
-    .await??;
-    let hosts = parse_host_list(&text);
-    info!("host list has {} reflectors", hosts.len());
-    Ok(hosts)
-}
-
-/// Sends one link request to each reflector, waits for answers, then
-/// unlinks every one that answered.
-pub async fn scan(
-    s: &Session,
-    names: Vec<String>,
-    module: char,
-    callsign: String,
-) -> anyhow::Result<()> {
-    let hosts = download_hosts().await?;
-    let sock = dextra::bind_client_socket().await?;
-    let mut targets: Vec<(String, SocketAddr)> = vec![];
-    for name in names.iter().map(|n| n.trim().to_ascii_uppercase()) {
-        let Some(host) = hosts.get(&name) else {
-            warn!("{name}: not in the host list");
-            continue;
-        };
-        match (host.as_str(), dextra::DEXTRA_PORT)
-            .to_socket_addrs()
-            .ok()
-            .and_then(|mut a| a.find(SocketAddr::is_ipv4))
+    let server = if addrs.len() == 1 {
+        addrs[0].1
+    } else {
+        info!(
+            "{name} has {} addresses; asking each which one answers",
+            addrs.len()
+        );
+        let targets: Vec<(String, SocketAddr)> =
+            addrs.iter().map(|(_, a)| (name.clone(), *a)).collect();
+        let answers = probe(s, &targets, |_, a| cfg(a), module).await?;
+        let mut rep = s.report.lock().unwrap();
+        for (host, addr) in &addrs {
+            let what = answers.get(addr).map(String::as_str).unwrap_or("no answer");
+            rep.note(format!("{name} via {host} ({addr}): {what}"));
+        }
+        match addrs
+            .iter()
+            .find(|(_, a)| answers.get(a).is_some_and(|w| w.starts_with("ACK")))
+            .or_else(|| addrs.iter().find(|(_, a)| answers.contains_key(a)))
         {
-            Some(addr) => targets.push((name, addr)),
-            None => warn!("{name}: cannot resolve {host}"),
+            Some((host, addr)) => {
+                info!("using {host} ({addr}) for {name}");
+                *addr
+            }
+            None => {
+                warn!(
+                    "no address for {name} answered; trying {} anyway",
+                    addrs[0].0
+                );
+                addrs[0].1
+            }
+        }
+    };
+    Ok(dextra::link(cfg(server), s.capture.clone()).await?)
+}
+
+/// Resolves each host to its IPv4 addresses, keeping the host it came from.
+fn resolve_all(hosts: &[String]) -> Vec<(String, SocketAddr)> {
+    let mut out: Vec<(String, SocketAddr)> = vec![];
+    for h in hosts {
+        match (h.as_str(), dextra::DEXTRA_PORT).to_socket_addrs() {
+            Ok(it) => {
+                for a in it.filter(SocketAddr::is_ipv4) {
+                    if !out.iter().any(|(_, b)| *b == a) {
+                        out.push((h.clone(), a));
+                    }
+                }
+            }
+            Err(e) => warn!("cannot resolve {h}: {e}"),
         }
     }
-    let cfg = |name: &str, addr| DExtraConfig {
-        callsign: callsign.to_ascii_uppercase(),
-        local_module: 'B',
-        reflector: name.to_string(),
-        module: module.to_ascii_uppercase(),
-        server: addr,
-    };
+    out
+}
+
+fn fetch(url: &'static str) -> anyhow::Result<String> {
+    Ok(ureq::get(url)
+        .set("User-Agent", "ic9700-diag")
+        .timeout(Duration::from_secs(15))
+        .call()?
+        .into_string()?)
+}
+
+/// Builds one book from every source. A file named `reflectors-extra.txt`
+/// next to where the tool runs comes first, so a known good address can be
+/// added by hand. Then Pi-Star's DExtra list, the XLX directory, and the
+/// ircDDBGateway list bundled with the tool.
+async fn load_hosts(s: &Session) -> HostBook {
+    let mut book = HostBook::new();
+    let mut sources = vec![];
+    if let Ok(text) = std::fs::read_to_string("reflectors-extra.txt") {
+        let n = book.add_text(&text);
+        sources.push(format!("reflectors-extra.txt: {n} entries"));
+    }
+    for url in [PISTAR_DEXTRA_URL, XLX_API_URL] {
+        info!("downloading {url}");
+        let line = match tokio::task::spawn_blocking(move || fetch(url)).await {
+            Ok(Ok(text)) => format!("{url}: {} entries", book.add_text(&text)),
+            Ok(Err(e)) => format!("{url}: download failed ({e})"),
+            Err(e) => format!("{url}: download failed ({e})"),
+        };
+        info!("{line}");
+        sources.push(line);
+    }
+    let n = book.add_text(BUNDLED_DEXTRA);
+    sources.push(format!("bundled ircDDBGateway list (2019): {n} entries"));
+    info!("reflector lists merged: {} names", book.len());
+    let mut rep = s.report.lock().unwrap();
+    for l in sources {
+        rep.note(format!("host list {l}"));
+    }
+    book
+}
+
+/// Sends a link request to every target twice, collects what answers for
+/// 5 s, then unlinks all of them. Returns a description of the first reply
+/// from each address.
+async fn probe(
+    s: &Session,
+    targets: &[(String, SocketAddr)],
+    cfg: impl Fn(&str, SocketAddr) -> DExtraConfig,
+    module: char,
+) -> anyhow::Result<BTreeMap<SocketAddr, String>> {
+    let sock = dextra::bind_client_socket().await?;
     for attempt in 0..2 {
-        for (name, addr) in &targets {
-            let p = dextra::link_packet(&cfg(name, *addr), module.to_ascii_uppercase());
+        for (name, addr) in targets {
+            let p = dextra::link_packet(&cfg(name, *addr), module);
             s.capture.record("dextra-scan", Dir::Tx, *addr, &p);
             let _ = sock.send_to(&p, addr).await;
         }
-        info!(
-            "sent link requests to {} reflectors (round {})",
+        debug!(
+            "sent {} link requests (round {})",
             targets.len(),
             attempt + 1
         );
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    let mut answered: BTreeMap<String, String> = BTreeMap::new();
+    let mut answered: BTreeMap<SocketAddr, String> = BTreeMap::new();
     let mut buf = [0u8; 2048];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while let Ok(Ok((n, from))) = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await
     {
         s.capture.record("dextra-scan", Dir::Rx, from, &buf[..n]);
-        let Some((name, _)) = targets.iter().find(|(_, a)| a.ip() == from.ip()) else {
+        let Some((_, addr)) = targets.iter().find(|(_, a)| a.ip() == from.ip()) else {
             info!("reply from unexpected address {from}");
             continue;
         };
@@ -262,18 +329,58 @@ pub async fn scan(
             dextra::Reply::Dv(_) => "voice traffic".to_string(),
             dextra::Reply::Other => format!("{n} bytes: {}", hex::encode(&buf[..n.min(32)])),
         };
-        answered.entry(name.clone()).or_insert(what);
+        answered.entry(*addr).or_insert(what);
     }
-    for (name, addr) in &targets {
+    for (name, addr) in targets {
         let unlink = dextra::link_packet(&cfg(name, *addr), ' ');
         s.capture.record("dextra-scan", Dir::Tx, *addr, &unlink);
         let _ = sock.send_to(&unlink, addr).await;
     }
+    Ok(answered)
+}
+
+/// Sends a link request to every known address of each reflector, waits
+/// for answers, then unlinks every one.
+pub async fn scan(
+    s: &Session,
+    names: Vec<String>,
+    module: char,
+    callsign: String,
+) -> anyhow::Result<()> {
+    let book = load_hosts(s).await;
+    let module = module.to_ascii_uppercase();
+    let mut targets: Vec<(String, SocketAddr)> = vec![];
+    let mut via: BTreeMap<SocketAddr, String> = BTreeMap::new();
+    for name in names.iter().map(|n| n.trim().to_ascii_uppercase()) {
+        let hosts = book.candidates(&name);
+        if hosts.is_empty() {
+            warn!("{name}: not in any reflector list");
+            s.report
+                .lock()
+                .unwrap()
+                .note(format!("{name}: not in any reflector list"));
+            continue;
+        }
+        for (host, addr) in resolve_all(&hosts) {
+            via.insert(addr, host);
+            targets.push((name.clone(), addr));
+        }
+    }
+    info!("trying {} addresses", targets.len());
+    let cfg = |name: &str, addr| DExtraConfig {
+        callsign: callsign.to_ascii_uppercase(),
+        local_module: 'B',
+        reflector: name.to_string(),
+        module,
+        server: addr,
+    };
+    let answered = probe(s, &targets, cfg, module).await?;
     let mut r = s.report.lock().unwrap();
     for (name, addr) in &targets {
-        let line = match answered.get(name) {
-            Some(what) => format!("{name} {addr}: answered, {what}"),
-            None => format!("{name} {addr}: no answer"),
+        let host = &via[addr];
+        let line = match answered.get(addr) {
+            Some(what) => format!("{name} via {host} ({addr}): answered, {what}"),
+            None => format!("{name} via {host} ({addr}): no answer"),
         };
         info!("{line}");
         r.note(line);
@@ -282,14 +389,6 @@ pub async fn scan(
         r.error("no reflector answered: outbound UDP to port 30001, or the replies, are being blocked between this PC and the internet".to_string());
     }
     Ok(())
-}
-
-async fn lookup_host(name: &str) -> anyhow::Result<String> {
-    let hosts = download_hosts().await?;
-    hosts
-        .get(name)
-        .cloned()
-        .with_context(|| format!("{name} is not in the DExtra host list; pass --host"))
 }
 
 async fn event_loop(s: &Session, mut p: Parts) -> anyhow::Result<()> {
