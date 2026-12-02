@@ -571,6 +571,7 @@ async fn event_loop(s: &Session, mut p: Parts) -> anyhow::Result<()> {
     );
     let mut civ_addr = civ::IC9700_DEFAULT;
     let mut civ_ready = false;
+    let mut ask_freq = true;
     let mut closed = false;
     if p.seconds > 0 {
         info!("running for {} s (Ctrl+C to stop early)", p.seconds);
@@ -619,7 +620,22 @@ async fn event_loop(s: &Session, mut p: Parts) -> anyhow::Result<()> {
 
             _ = poll.tick(), if civ_ready && !closed => {
                 let radio = &p.radio.as_ref().unwrap().0;
-                for body in [&[civ::CMD_READ_FREQ][..], &[civ::CMD_READ_MODE], &civ::CMD_S_METER, &civ::CMD_TX_STATUS] {
+                if ask_freq {
+                    let mut r = s.report.lock().unwrap();
+                    let st = &r.radio_state;
+                    // In Terminal Mode the radio has no operating frequency and
+                    // answers the frequency read with FA. Stop asking.
+                    if st.frequency_hz.is_none() && st.civ_rejected >= 3 {
+                        ask_freq = false;
+                        let line = "the radio rejects the frequency read (expected in Terminal Mode); no longer asking for it";
+                        info!("{line}");
+                        r.note(line.to_string());
+                    }
+                }
+                if ask_freq {
+                    radio.send_civ(civ_addr, &[civ::CMD_READ_FREQ]).await;
+                }
+                for body in [&[civ::CMD_READ_MODE][..], &civ::CMD_S_METER, &civ::CMD_TX_STATUS] {
                     radio.send_civ(civ_addr, body).await;
                 }
             }
