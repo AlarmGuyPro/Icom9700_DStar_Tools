@@ -12,8 +12,8 @@ printf 'RADIO_IP=%s\nICOM_USER=%s\n' "$RADIO_IP" "$ICOM_USER" > settings.sh
 printf 'Radio network password (not saved): '
 stty -echo 2>/dev/null; read -r ICOM_PASSWORD; stty echo 2>/dev/null; echo
 export ICOM_PASSWORD
-REFL=XRF757
-MODULE=A
+REFL=REF030
+MODULE=C
 while true; do
   echo
   echo "===== IC-9700 diagnostic  (radio $RADIO_IP, user $ICOM_USER) ====="

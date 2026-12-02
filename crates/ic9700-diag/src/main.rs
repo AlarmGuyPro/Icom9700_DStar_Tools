@@ -85,11 +85,12 @@ enum Cmd {
     /// Try a link request to several reflectors and report which answer.
     /// Tells a dead reflector apart from a blocked network path.
     Scan {
-        /// Reflectors to try. Defaults to a mix of busy XRF and XLX reflectors.
+        /// Reflectors to try. Defaults to a mix of busy REF, XRF and XLX reflectors.
+        /// REF reflectors are tried over DPlus, which registers your callsign first.
         #[arg(
             long,
             value_delimiter = ',',
-            default_value = "XRF757,XRF002,XRF030,XRF012,XRF310,XRF001,XRF005,XRF021,XRF033,XRF038,XRF073,XRF262"
+            default_value = "REF030,REF001,REF014,XRF757,XRF002,XRF030,XRF021,XRF033,XRF038,XRF073"
         )]
         reflectors: Vec<String>,
         /// Module to ask for.
@@ -149,18 +150,19 @@ pub struct TerminalArgs {
     #[arg(
         long,
         value_delimiter = ',',
-        default_value = "12347,40001,40002,20001,30001,30051"
+        default_value = "12347,40001,40002,30051"
     )]
     pub sniff_ports: Vec<u16>,
 }
 
 #[derive(Args, Clone)]
 pub struct ReflectorArgs {
-    /// Reflector to link, such as XRF757 or XRF002.
-    #[arg(long, default_value = "XRF757")]
+    /// Reflector to link, such as REF030, XRF757 or XRF002. REF reflectors
+    /// use DPlus (the callsign must be registered); the others use DExtra.
+    #[arg(long, default_value = "REF030")]
     pub reflector: String,
     /// Reflector module letter.
-    #[arg(long, default_value = "A")]
+    #[arg(long, default_value = "C")]
     pub module: char,
     /// Reflector host name or IP (several may be given, separated by commas).
     /// When not given, every address in the Pi-Star, XLX and bundled lists is tried.

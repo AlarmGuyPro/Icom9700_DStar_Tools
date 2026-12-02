@@ -14,7 +14,8 @@ are reverse engineered:
 2. the radio registering with this PC as its Terminal Mode gateway and
    streaming voice to it,
 3. both of those working at the same time on one Ethernet port, and
-4. a listen-only link to an XRF reflector, with that audio played on the radio.
+4. a listen-only link to a reflector (REF over DPlus, or XRF/XLX over
+   DExtra), with that audio played on the radio.
 
 The desktop app (Tauri UI with the reflector list, setup and debug pages)
 comes after the diagnostic confirms the protocol work.
@@ -94,11 +95,13 @@ this and key up for a few seconds, two or three times.
 ./ic9700-diag terminal --only-radio 192.168.1.50 --seconds 120
 ```
 
-**Step 3: reflector, listen only.** Links to XRF757 A (or the one you choose)
-and logs who is talking.
+**Step 3: reflector, listen only.** Links to REF030 C (or the one you choose)
+and logs who is talking. REF reflectors use DPlus, which first registers
+your callsign with the DPlus network, so the callsign must be registered
+there (`--link-callsign`). XRF and XLX reflectors use DExtra.
 
 ```sh
-./ic9700-diag reflector --reflector XRF757 --module A --seconds 300
+./ic9700-diag reflector --reflector REF030 --module C --seconds 300
 ```
 
 **Step 4: everything at once.** Logs in to the radio, acts as its gateway, and
@@ -106,7 +109,7 @@ links the reflector. Reflector audio is sent to the radio, so you should hear
 it from the IC-9700.
 
 ```sh
-./ic9700-diag all --radio-ip 192.168.1.50 --user morgan --reflector XRF757 --module A --seconds 300
+./ic9700-diag all --radio-ip 192.168.1.50 --user morgan --reflector REF030 --module C --seconds 300
 ```
 
 Each run ends with a PASS/FAIL checklist and the path of its log folder
@@ -128,8 +131,9 @@ Useful extras:
   looking it up. Several can be given, separated by commas.
 * Reflector addresses come from several lists merged together: a
   `reflectors-extra.txt` file in the folder you run from (yours, checked
-  first), Pi-Star's DExtra list, the XLX directory, and ircDDBGateway's list
-  bundled with the tool. Every address found is tried, host names first, and
+  first), then for REF the reflector list the DPlus network sends back at
+  registration, and for XRF/XLX Pi-Star's DExtra list and the XLX directory,
+  and finally ircDDBGateway's lists bundled with the tool. Every address found is tried, host names first, and
   the one that accepts the link is used. To add one by hand, put a line such
   as `XRF030 xrf030.example.org` in `reflectors-extra.txt`.
 * `--no-audio` (radio, all) skips asking the radio for its audio stream, to

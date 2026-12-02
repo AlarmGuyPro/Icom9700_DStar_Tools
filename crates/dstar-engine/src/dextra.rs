@@ -97,6 +97,10 @@ pub struct DExtraHandle {
 }
 
 impl DExtraHandle {
+    pub(crate) fn new(stop: mpsc::Sender<()>, events: mpsc::Receiver<DExtraEvent>) -> Self {
+        Self { stop, events }
+    }
+
     /// Unlinks and stops.
     pub async fn unlink(&self) {
         let _ = self.stop.send(()).await;

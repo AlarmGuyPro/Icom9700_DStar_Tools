@@ -16,8 +16,8 @@ if "%ICOM_USER%"=="" (
 > settings.cmd echo set "RADIO_IP=%RADIO_IP%"
 >> settings.cmd echo set "ICOM_USER=%ICOM_USER%"
 set /p ICOM_PASSWORD=Radio network password (not saved): 
-set "REFL=XRF757"
-set "MODULE=A"
+set "REFL=REF030"
+set "MODULE=C"
 
 :menu
 echo.

@@ -9,9 +9,13 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context};
 use dstar_engine::capture::{read_capture, Dir};
 use dstar_engine::dextra::{self, DExtraConfig, DExtraEvent, DExtraHandle};
+use dstar_engine::dplus::{self, DPlusConfig};
 use dstar_engine::dstar::Dsvt;
 use dstar_engine::g3::{self, G3Config, G3Event, G3Handle};
-use dstar_engine::hosts::{HostBook, BUNDLED_DEXTRA, PISTAR_DEXTRA_URL, XLX_API_URL};
+use dstar_engine::hosts::{
+    HostBook, BUNDLED_DEXTRA, BUNDLED_DPLUS, PISTAR_DEXTRA_URL, PISTAR_DPLUS_URL, PISTAR_XLX_URL,
+    XLX_API_URL,
+};
 use dstar_engine::icom::civ::{self, Reply};
 use dstar_engine::icom::radio::{connect, RadioConfig, RadioEvent, RadioHandle};
 use dstar_engine::net::local_ipv4_toward;
@@ -167,6 +171,13 @@ async fn start_reflector(s: &Session, r: &ReflectorArgs) -> anyhow::Result<DExtr
         rep.reflector = Some(format!("{name} {module}"));
         rep.reflector_linked = Some(false);
     }
+    let is_dplus = name.starts_with("REF");
+    let mut book = HostBook::new();
+    if is_dplus {
+        // Registering with the DPlus network is required before a REF
+        // reflector will accept the link, so it happens even with --host.
+        book.merge(&dplus_login(s, &r.link_callsign).await);
+    }
     let hosts: Vec<String> = match &r.host {
         Some(h) => h
             .split(',')
@@ -174,14 +185,22 @@ async fn start_reflector(s: &Session, r: &ReflectorArgs) -> anyhow::Result<DExtr
             .filter(|h| !h.is_empty())
             .collect(),
         None => {
-            let c = load_hosts(s).await.candidates(&name);
+            book.merge(&load_hosts(s, is_dplus).await);
+            let c = book.candidates(&name);
             if c.is_empty() {
                 bail!("{name} is not in any reflector list; pass --host");
             }
             c
         }
     };
-    let addrs = resolve_all(&hosts);
+    let addrs = resolve_all(
+        &hosts,
+        if is_dplus {
+            dplus::DPLUS_PORT
+        } else {
+            dextra::DEXTRA_PORT
+        },
+    );
     if addrs.is_empty() {
         bail!(
             "none of the addresses for {name} resolve: {}",
@@ -204,7 +223,11 @@ async fn start_reflector(s: &Session, r: &ReflectorArgs) -> anyhow::Result<DExtr
         );
         let targets: Vec<(String, SocketAddr)> =
             addrs.iter().map(|(_, a)| (name.clone(), *a)).collect();
-        let answers = probe(s, &targets, |_, a| cfg(a), module).await?;
+        let answers = if is_dplus {
+            probe_dplus(s, &targets, &r.link_callsign).await?
+        } else {
+            probe(s, &targets, |_, a| cfg(a), module).await?
+        };
         let mut rep = s.report.lock().unwrap();
         for (host, addr) in &addrs {
             let what = answers.get(addr).map(String::as_str).unwrap_or("no answer");
@@ -212,7 +235,11 @@ async fn start_reflector(s: &Session, r: &ReflectorArgs) -> anyhow::Result<DExtr
         }
         match addrs
             .iter()
-            .find(|(_, a)| answers.get(a).is_some_and(|w| w.starts_with("ACK")))
+            .find(|(_, a)| {
+                answers
+                    .get(a)
+                    .is_some_and(|w| w.starts_with("ACK") || w.starts_with("OKRW"))
+            })
             .or_else(|| addrs.iter().find(|(_, a)| answers.contains_key(a)))
         {
             Some((host, addr)) => {
@@ -228,14 +255,116 @@ async fn start_reflector(s: &Session, r: &ReflectorArgs) -> anyhow::Result<DExtr
             }
         }
     };
+    if is_dplus {
+        let cfg = DPlusConfig {
+            callsign: r.link_callsign.to_ascii_uppercase(),
+            reflector: name.clone(),
+            module,
+            server,
+        };
+        return Ok(dplus::link(cfg, s.capture.clone()).await?);
+    }
     Ok(dextra::link(cfg(server), s.capture.clone()).await?)
 }
 
+/// Registers the callsign with the DPlus network. The answer lists every
+/// active REF reflector with its current IP, which goes first in the book.
+async fn dplus_login(s: &Session, callsign: &str) -> HostBook {
+    let call = callsign.to_ascii_uppercase();
+    info!("registering {call} with {} (DPlus)", dplus::AUTH_HOST);
+    let r =
+        tokio::task::spawn_blocking(move || dplus::authenticate(&call, Duration::from_secs(10)))
+            .await;
+    let mut book = HostBook::new();
+    let mut rep = s.report.lock().unwrap();
+    match r {
+        Ok(Ok(entries)) => {
+            for e in entries.iter().filter(|e| e.active && dplus::is_ipv4(&e.ip)) {
+                if e.name.starts_with("REF") {
+                    book.add(&e.name, &e.ip);
+                }
+            }
+            let line = format!(
+                "DPlus registration OK; it listed {} REF reflectors",
+                book.len()
+            );
+            info!("{line}");
+            rep.note(line);
+        }
+        Ok(Err(e)) => {
+            let line = format!("DPlus registration with {} failed: {e}", dplus::AUTH_HOST);
+            warn!("{line}");
+            rep.error(line);
+        }
+        Err(e) => rep.error(format!("DPlus registration failed: {e}")),
+    }
+    book
+}
+
+/// Sends the DPlus connect to every target, logs in to those that echo it,
+/// and reports `OKRW` (accepted), `BUSY` (refused) or "connected" for each
+/// address that answered. Then disconnects from all of them.
+async fn probe_dplus(
+    s: &Session,
+    targets: &[(String, SocketAddr)],
+    callsign: &str,
+) -> anyhow::Result<BTreeMap<SocketAddr, String>> {
+    let sock = tokio::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
+    for _ in 0..2 {
+        for (_, addr) in targets {
+            s.capture
+                .record("dplus-scan", Dir::Tx, *addr, &dplus::CONNECT);
+            let _ = sock.send_to(&dplus::CONNECT, addr).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let mut answered: BTreeMap<SocketAddr, String> = BTreeMap::new();
+    let mut buf = [0u8; 2048];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(Ok((n, from))) = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await
+    {
+        s.capture.record("dplus-scan", Dir::Rx, from, &buf[..n]);
+        let Some((_, addr)) = targets.iter().find(|(_, a)| a.ip() == from.ip()) else {
+            continue;
+        };
+        match dplus::classify(&buf[..n]) {
+            dplus::Reply::Connected => {
+                answered
+                    .entry(*addr)
+                    .or_insert_with(|| "connected, no login answer".into());
+                let p = dplus::login_packet(callsign);
+                s.capture.record("dplus-scan", Dir::Tx, from, &p);
+                let _ = sock.send_to(&p, from).await;
+            }
+            dplus::Reply::Accepted => {
+                answered.insert(*addr, "OKRW (login accepted)".into());
+            }
+            dplus::Reply::Refused(why) => {
+                answered.insert(
+                    *addr,
+                    format!("{why} (login refused; callsign not registered for DPlus?)"),
+                );
+            }
+            _ => {
+                answered
+                    .entry(*addr)
+                    .or_insert_with(|| format!("{n} bytes: {}", hex::encode(&buf[..n.min(32)])));
+            }
+        }
+    }
+    for (_, addr) in targets {
+        s.capture
+            .record("dplus-scan", Dir::Tx, *addr, &dplus::DISCONNECT);
+        let _ = sock.send_to(&dplus::DISCONNECT, addr).await;
+    }
+    Ok(answered)
+}
+
 /// Resolves each host to its IPv4 addresses, keeping the host it came from.
-fn resolve_all(hosts: &[String]) -> Vec<(String, SocketAddr)> {
+fn resolve_all(hosts: &[String], port: u16) -> Vec<(String, SocketAddr)> {
     let mut out: Vec<(String, SocketAddr)> = vec![];
     for h in hosts {
-        match (h.as_str(), dextra::DEXTRA_PORT).to_socket_addrs() {
+        match (h.as_str(), port).to_socket_addrs() {
             Ok(it) => {
                 for a in it.filter(SocketAddr::is_ipv4) {
                     if !out.iter().any(|(_, b)| *b == a) {
@@ -250,9 +379,13 @@ fn resolve_all(hosts: &[String]) -> Vec<(String, SocketAddr)> {
 }
 
 fn fetch(url: &'static str) -> anyhow::Result<String> {
-    Ok(ureq::get(url)
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build();
+    Ok(agent
+        .get(url)
         .set("User-Agent", "ic9700-diag")
-        .timeout(Duration::from_secs(15))
         .call()?
         .into_string()?)
 }
@@ -261,14 +394,19 @@ fn fetch(url: &'static str) -> anyhow::Result<String> {
 /// next to where the tool runs comes first, so a known good address can be
 /// added by hand. Then Pi-Star's DExtra list, the XLX directory, and the
 /// ircDDBGateway list bundled with the tool.
-async fn load_hosts(s: &Session) -> HostBook {
+async fn load_hosts(s: &Session, dplus: bool) -> HostBook {
     let mut book = HostBook::new();
     let mut sources = vec![];
     if let Ok(text) = std::fs::read_to_string("reflectors-extra.txt") {
         let n = book.add_text(&text);
         sources.push(format!("reflectors-extra.txt: {n} entries"));
     }
-    for url in [PISTAR_DEXTRA_URL, XLX_API_URL] {
+    let urls: &[&'static str] = if dplus {
+        &[PISTAR_DPLUS_URL]
+    } else {
+        &[PISTAR_DEXTRA_URL, PISTAR_XLX_URL, XLX_API_URL]
+    };
+    for &url in urls {
         info!("downloading {url}");
         let line = match tokio::task::spawn_blocking(move || fetch(url)).await {
             Ok(Ok(text)) => format!("{url}: {} entries", book.add_text(&text)),
@@ -278,7 +416,7 @@ async fn load_hosts(s: &Session) -> HostBook {
         info!("{line}");
         sources.push(line);
     }
-    let n = book.add_text(BUNDLED_DEXTRA);
+    let n = book.add_text(if dplus { BUNDLED_DPLUS } else { BUNDLED_DEXTRA });
     sources.push(format!("bundled ircDDBGateway list (2019): {n} entries"));
     info!("reflector lists merged: {} names", book.len());
     let mut rep = s.report.lock().unwrap();
@@ -347,11 +485,43 @@ pub async fn scan(
     module: char,
     callsign: String,
 ) -> anyhow::Result<()> {
-    let book = load_hosts(s).await;
+    let names: Vec<String> = names
+        .iter()
+        .map(|n| n.trim().to_ascii_uppercase())
+        .collect();
+    let (ref_names, xrf_names): (Vec<String>, Vec<String>) =
+        names.into_iter().partition(|n| n.starts_with("REF"));
+    if !ref_names.is_empty() {
+        let mut book = dplus_login(s, &callsign).await;
+        book.merge(&load_hosts(s, true).await);
+        let mut targets: Vec<(String, SocketAddr)> = vec![];
+        let mut via: BTreeMap<SocketAddr, String> = BTreeMap::new();
+        for name in &ref_names {
+            for (host, addr) in resolve_all(&book.candidates(name), dplus::DPLUS_PORT) {
+                via.insert(addr, host);
+                targets.push((name.clone(), addr));
+            }
+        }
+        let answered = probe_dplus(s, &targets, &callsign).await?;
+        let mut r = s.report.lock().unwrap();
+        for (name, addr) in &targets {
+            let what = answered
+                .get(addr)
+                .map(String::as_str)
+                .unwrap_or("no answer");
+            let line = format!("{name} via {} ({addr}): {what}", via[addr]);
+            info!("{line}");
+            r.note(line);
+        }
+    }
+    if xrf_names.is_empty() {
+        return Ok(());
+    }
+    let book = load_hosts(s, false).await;
     let module = module.to_ascii_uppercase();
     let mut targets: Vec<(String, SocketAddr)> = vec![];
     let mut via: BTreeMap<SocketAddr, String> = BTreeMap::new();
-    for name in names.iter().map(|n| n.trim().to_ascii_uppercase()) {
+    for name in xrf_names {
         let hosts = book.candidates(&name);
         if hosts.is_empty() {
             warn!("{name}: not in any reflector list");
@@ -361,7 +531,7 @@ pub async fn scan(
                 .note(format!("{name}: not in any reflector list"));
             continue;
         }
-        for (host, addr) in resolve_all(&hosts) {
+        for (host, addr) in resolve_all(&hosts, dextra::DEXTRA_PORT) {
             via.insert(addr, host);
             targets.push((name.clone(), addr));
         }

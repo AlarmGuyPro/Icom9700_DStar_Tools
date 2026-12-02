@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 pub const PISTAR_DEXTRA_URL: &str = "http://www.pistar.uk/downloads/DExtra_Hosts.txt";
 pub const PISTAR_DPLUS_URL: &str = "http://www.pistar.uk/downloads/DPlus_Hosts.txt";
 pub const PISTAR_DCS_URL: &str = "http://www.pistar.uk/downloads/DCS_Hosts.txt";
+/// Pi-Star's copy of the XLX directory. Lines are `XLXnnn;ip;port`.
+pub const PISTAR_XLX_URL: &str = "http://www.pistar.uk/downloads/XLXHosts.txt";
 /// The XLX directory, as ircDDBGateway downloads it. Lines are `XLXnnn ip ...`.
 /// Every XLX reflector also answers DExtra as XRFnnn.
 pub const XLX_API_URL: &str = "http://xlxapi.rlx.lu/api.php?do=GetXLXDMRMaster";
@@ -20,6 +22,9 @@ pub const XLX_API_URL: &str = "http://xlxapi.rlx.lu/api.php?do=GetXLXDMRMaster";
 /// ircDDBGateway's bundled DExtra list (ar-dns.net, 2019). Old, but it
 /// carries host names as well as IPs, so it is a useful last resort.
 pub const BUNDLED_DEXTRA: &str = include_str!("../data/ircddbgateway_DExtra_Hosts.txt");
+/// ircDDBGateway's bundled DPlus list. REF reflectors use the stable
+/// `refNNN.dstargateway.org` names, so this one ages well.
+pub const BUNDLED_DPLUS: &str = include_str!("../data/ircddbgateway_DPlus_Hosts.txt");
 
 /// Reflector name (upper case) to every host seen for it, in the order
 /// the sources were merged, without duplicates.

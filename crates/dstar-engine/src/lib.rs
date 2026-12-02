@@ -19,6 +19,7 @@
 pub mod callsign;
 pub mod capture;
 pub mod dextra;
+pub mod dplus;
 pub mod dstar;
 pub mod g3;
 pub mod health;
