@@ -394,7 +394,7 @@ fn start_service(app: &tauri::AppHandle, capture: Capture) -> mpsc::Sender<Comma
                         let mut sh = state.shared.lock().unwrap();
                         sh.heard
                             .retain(|x| !(x.source == h.source && x.stream_id == h.stream_id));
-                        sh.heard.push_front(h.clone());
+                        sh.heard.push_front((*h).clone());
                         sh.heard.truncate(HEARD_KEEP);
                     }
                     let _ = app.emit("heard", h);

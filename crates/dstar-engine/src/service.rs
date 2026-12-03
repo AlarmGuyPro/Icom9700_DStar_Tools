@@ -243,7 +243,7 @@ pub struct Heard {
 #[derive(Debug, Clone)]
 pub enum ServiceEvent {
     Status(Box<Status>),
-    Heard(Heard),
+    Heard(Box<Heard>),
     /// The mode to restore when we let go of the radio. `Some` once we
     /// have changed the mode, `None` once it is back. Save it, so a crash
     /// can be put right on the next start.
@@ -813,7 +813,7 @@ impl State {
         if self.heard.len() > HEARD_KEEP {
             self.heard.clear();
         }
-        self.emit(ServiceEvent::Heard(entry)).await;
+        self.emit(ServiceEvent::Heard(Box::new(entry))).await;
     }
 
     async fn pace(&mut self) {
