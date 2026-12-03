@@ -170,11 +170,27 @@ document.addEventListener("click", (e) => {
 });
 
 // ---------- now talking and heard ----------
+// The "now talking" tile starts empty each time you link a different
+// reflector; the Recently heard table keeps the history.
+let nowSince = 0;
+let nowLinkKey = null;
 function renderNow() {
-  const fromRefl = heard.filter((h) => h.source === "reflector" || h.source === "radio");
+  const fromRefl = heard.filter((h) => (h.source === "reflector" || h.source === "radio") && h.started_unix_ms >= nowSince);
   const cur = fromRefl.find((h) => h.active) || fromRefl[0];
   const card = $("now");
-  if (!cur) return;
+  if (!cur) {
+    const f = status?.reflector;
+    card.classList.remove("talking");
+    $("now-label").textContent = f?.name && f.state !== "unlinked" ? `Nobody has talked yet on ${f.name} ${f.module}` : "Nobody has talked yet";
+    const c = $("now-call");
+    c.textContent = "—";
+    c.dataset.qrz = "";
+    c.removeAttribute("aria-label");
+    $("now-suffix").textContent = "";
+    $("now-text").textContent = "";
+    $("now-meta").textContent = "";
+    return;
+  }
   card.classList.toggle("talking", !!cur.active);
   $("now-label").textContent = cur.active
     ? (cur.source === "radio" ? "You are transmitting" : "Talking now")
@@ -290,6 +306,13 @@ function renderChips() {
 function renderStatus() {
   if (!status) return;
   const r = status.radio, g = status.gateway, f = status.reflector;
+  // Linking a different reflector clears the now-talking tile.
+  const linkKey = f.name && (f.state === "linking" || f.state === "linked") ? `${f.name} ${f.module}` : null;
+  if (linkKey && nowLinkKey !== null && linkKey !== nowLinkKey) {
+    nowSince = Date.now();
+    renderNow();
+  }
+  if (linkKey) nowLinkKey = linkKey;
   renderChips();
   renderTest();
   renderTo();
