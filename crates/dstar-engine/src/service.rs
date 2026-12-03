@@ -242,7 +242,7 @@ pub struct Heard {
 
 #[derive(Debug, Clone)]
 pub enum ServiceEvent {
-    Status(Status),
+    Status(Box<Status>),
     Heard(Heard),
     /// The mode to restore when we let go of the radio. `Some` once we
     /// have changed the mode, `None` once it is back. Save it, so a crash
@@ -1005,7 +1005,7 @@ async fn run(
                     .map(|r| r.frames.len() as f64 * 0.02),
             };
             let s = st.status.clone();
-            st.emit(ServiceEvent::Status(s)).await;
+            st.emit(ServiceEvent::Status(Box::new(s))).await;
         }
     }
 }

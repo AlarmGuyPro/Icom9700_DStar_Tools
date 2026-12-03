@@ -386,7 +386,7 @@ fn start_service(app: &tauri::AppHandle, capture: Capture) -> mpsc::Sender<Comma
             };
             match ev {
                 ServiceEvent::Status(s) => {
-                    state.shared.lock().unwrap().status = s.clone();
+                    state.shared.lock().unwrap().status = (*s).clone();
                     let _ = app.emit("status", s);
                 }
                 ServiceEvent::Heard(h) => {
