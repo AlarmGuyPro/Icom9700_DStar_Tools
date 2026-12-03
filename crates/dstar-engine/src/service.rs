@@ -16,9 +16,9 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::capture::Capture;
-use crate::dextra::{DExtraEvent, DExtraHandle};
+use crate::dextra::{DExtraEvent, DExtraHandle, TxPacket};
 use crate::directory::Protocol;
-use crate::dstar::{Dsvt, Header};
+use crate::dstar::{Dsvt, DsvtVoice, Header};
 use crate::g3::{self, G3Config, G3Event, G3Handle};
 use crate::icom::civ::{self, Reply};
 use crate::icom::radio::{self, RadioConfig, RadioEvent, RadioHandle};
@@ -303,6 +303,10 @@ struct State {
     linking: Option<tokio::task::JoinHandle<Result<linker::Linked, linker::LinkError>>>,
     playout: Playout,
     replay: crate::replay::Replay,
+    /// Our callsign and module on the reflector, for addressing what we send.
+    link_from: Option<(String, char)>,
+    /// The radio stream being sent to the reflector, and its next sequence number.
+    tx_stream: Option<(u16, u8)>,
     heard: HashMap<(String, u16), Heard>,
     dirty: bool,
 }
@@ -418,6 +422,7 @@ impl State {
     }
 
     async fn unlink(&mut self) {
+        self.tx_stream = None;
         if let Some(j) = self.linking.take() {
             j.abort();
         }
@@ -433,6 +438,7 @@ impl State {
 
     async fn link(&mut self, req: LinkRequest) {
         self.unlink().await;
+        self.link_from = Some((req.callsign.clone(), req.local_module));
         self.status.reflector = ReflectorStatus {
             state: "linking".into(),
             name: Some(req.name.to_ascii_uppercase()),
@@ -649,18 +655,41 @@ impl State {
             G3Event::Stream(ev) => {
                 if let StreamEvent::End { stream_id, .. } = &ev {
                     self.replay.radio_end(*stream_id, Instant::now());
+                    // Stopped without an end frame: end it for the reflector.
+                    if let Some((id, seq)) = self.tx_stream.take() {
+                        if id == *stream_id {
+                            if let Some(r) = &self.refl {
+                                r.send(TxPacket::Voice(end_frame(id, seq)));
+                            }
+                        }
+                    }
                 }
                 self.on_stream("radio", ev).await
             }
-            // Listen-only for now: nothing from the radio goes to the
-            // reflector. It is recorded for the echo test.
+            // Your transmission: recorded for the echo test, and sent to
+            // the linked reflector unless the echo test is on.
             G3Event::Header { stream_id, raw } => {
                 if let Some(Dsvt::Header { mut header, .. }) = Dsvt::parse(&raw) {
-                    header.ur = crate::Callsign::new("CQCQCQ");
+                    let ur = header.ur;
+                    header.ur = crate::Callsign::CQCQCQ;
                     self.replay.radio_header(stream_id, &header);
+                    self.start_tx(stream_id, &header, ur).await;
                 }
             }
-            G3Event::Voice(v) => self.replay.radio_voice(&v, Instant::now()),
+            G3Event::Voice(v) => {
+                self.replay.radio_voice(&v, Instant::now());
+                if let Some((id, seq)) = &mut self.tx_stream {
+                    if *id == v.stream_id {
+                        *seq = (v.seq + 1) % 21;
+                        if let Some(r) = &self.refl {
+                            r.send(TxPacket::Voice(v.clone()));
+                        }
+                        if v.last {
+                            self.tx_stream = None;
+                        }
+                    }
+                }
+            }
             G3Event::Unknown { .. } | G3Event::Ignored { .. } => {}
         }
     }
@@ -816,6 +845,58 @@ impl State {
         self.emit(ServiceEvent::Heard(Box::new(entry))).await;
     }
 
+    /// Starts sending a radio transmission to the reflector, if linked.
+    async fn start_tx(&mut self, stream_id: u16, radio: &Header, ur: crate::Callsign) {
+        if self.tx_stream.is_some_and(|(id, _)| id == stream_id) {
+            return; // the radio repeats its header
+        }
+        self.tx_stream = None;
+        if self.replay.echo {
+            info!("your transmission is for the echo test, not sent to the reflector");
+            return;
+        }
+        let (Some(r), true) = (&self.refl, self.status.reflector.state == "linked") else {
+            return;
+        };
+        let ur_text = trim(ur);
+        if !(ur_text.is_empty() || ur_text == "CQCQCQ") {
+            self.note(format!(
+                "not sent to the reflector: the radio's TO is \"{ur_text}\". Set TO to CQCQCQ to talk on the reflector."
+            ))
+            .await;
+            return;
+        }
+        let (Some(name), Some(module), Some((call, local))) = (
+            self.status.reflector.name.clone(),
+            self.status.reflector.module,
+            self.link_from.clone(),
+        ) else {
+            return;
+        };
+        let header = Header {
+            flags: [0; 3],
+            rpt1: crate::Callsign::with_module(&call, local),
+            rpt2: crate::Callsign::with_module(&name, module),
+            ur: crate::Callsign::CQCQCQ,
+            my: radio.my,
+            suffix: radio.suffix,
+        };
+        info!(
+            "sending your transmission to {name} {module}: MY={} RPT1={} RPT2={}",
+            trim(header.my),
+            trim(header.rpt1),
+            trim(header.rpt2)
+        );
+        // Sent a few times, as gateways do, in case one is lost.
+        for _ in 0..3 {
+            r.send(TxPacket::Header {
+                stream_id,
+                header: header.clone(),
+            });
+        }
+        self.tx_stream = Some((stream_id, 0));
+    }
+
     async fn pace(&mut self) {
         let now = Instant::now();
         let was = self.replay.is_playing();
@@ -834,6 +915,17 @@ impl State {
                 }
             }
         }
+    }
+}
+
+/// A silent end-of-transmission frame.
+fn end_frame(stream_id: u16, seq: u8) -> DsvtVoice {
+    DsvtVoice {
+        stream_id,
+        seq,
+        last: true,
+        ambe: crate::playout::AMBE_SILENCE,
+        slow_data: [0x55, 0x55, 0x55],
     }
 }
 
@@ -904,6 +996,8 @@ async fn run(
         linking: None,
         playout: Playout::new(),
         replay: crate::replay::Replay::default(),
+        link_from: None,
+        tx_stream: None,
         heard: HashMap::new(),
         dirty: true,
     };

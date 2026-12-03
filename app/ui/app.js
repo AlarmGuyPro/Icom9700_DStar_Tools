@@ -202,7 +202,7 @@ function renderStatus() {
   if (linked && f.name) {
     $("sel-name").textContent = `${f.name} ${f.module}`;
     $("sel-detail").textContent = f.state === "linked"
-      ? `Linked over ${f.protocol === "dplus" ? "DPlus" : "DExtra"} via ${f.host || f.address}`
+      ? `Linked over ${f.protocol === "dplus" ? "DPlus" : "DExtra"} via ${f.host || f.address}. To talk, set the radio's TO to CQCQCQ and key up.`
       : (f.detail || "Linking…");
   } else if (f.state === "failed") {
     $("sel-detail").textContent = f.detail || "The link failed.";
@@ -333,7 +333,7 @@ function renderTest() {
   $("echo-info").textContent = t.echo
     ? (t.last_radio_seconds != null
       ? `On. Heard your last transmission (${t.last_radio_seconds.toFixed(1)} s). Key up again to repeat. Turn off when done.`
-      : "On. Key up, say a few words, let go: you'll hear yourself after a second and a half. Set the radio's TO field to CQCQCQ first. Nothing goes to the reflector.")
+      : "On. Key up, say a few words, let go: you'll hear yourself after a second and a half. While this is on, nothing goes to the reflector; turn it off to talk there.")
     : "Like a parrot: key up, talk, let go, and the app plays you back through the radio. Nothing is sent to the reflector.";
 }
 $("btn-replay").addEventListener("click", async () => {

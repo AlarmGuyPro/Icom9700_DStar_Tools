@@ -28,7 +28,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::capture::{Capture, Dir};
-use crate::dextra::{DExtraEvent, DExtraHandle};
+use crate::dextra::{DExtraEvent, DExtraHandle, TxPacket};
 use crate::dstar::Dsvt;
 use crate::streams::StreamTracker;
 use crate::Callsign;
@@ -187,10 +187,31 @@ pub async fn link(cfg: DPlusConfig, capture: Capture) -> std::io::Result<DExtraH
         sock.local_addr().map(|a| a.port()).unwrap_or(0)
     );
     let (stop_tx, stop_rx) = mpsc::channel(1);
+    let (tx_tx, tx_rx) = mpsc::channel(256);
     let (ev_tx, ev_rx) = mpsc::channel(1024);
     info!(reflector = %cfg.reflector, module = %cfg.module, server = %cfg.server, "linking (DPlus)");
-    tokio::spawn(run(cfg, sock, capture, ev_tx, stop_rx));
-    Ok(DExtraHandle::new(stop_tx, ev_rx))
+    tokio::spawn(run(cfg, sock, capture, ev_tx, stop_rx, tx_rx));
+    Ok(DExtraHandle::new(stop_tx, tx_tx, ev_rx))
+}
+
+/// A DPlus packet for something we transmit: the DSVT packet with a
+/// 2-byte length/type prefix, the band bytes REF servers use (00 01 01),
+/// and the 3 extra bytes REF servers put on an end frame.
+pub fn encode_tx(p: &TxPacket) -> Vec<u8> {
+    let (prefix, mut dsvt, end) = match p {
+        TxPacket::Header { stream_id, header } => {
+            ([0x3A, 0x80], Dsvt::header_packet(*stream_id, header), false)
+        }
+        TxPacket::Voice(v) if v.last => ([0x20, 0x80], Dsvt::voice_packet(v), true),
+        TxPacket::Voice(v) => ([0x1D, 0x80], Dsvt::voice_packet(v), false),
+    };
+    dsvt[11] = 0x01;
+    let mut out = prefix.to_vec();
+    out.append(&mut dsvt);
+    if end {
+        out.extend_from_slice(&[0x55, 0xC8, 0x7A]);
+    }
+    out
 }
 
 async fn run(
@@ -199,6 +220,7 @@ async fn run(
     capture: Capture,
     events: mpsc::Sender<DExtraEvent>,
     mut stop: mpsc::Receiver<()>,
+    mut tx: mpsc::Receiver<TxPacket>,
 ) {
     let send = |p: Vec<u8>| {
         capture.record("dplus", Dir::Tx, cfg.server, &p);
@@ -298,6 +320,11 @@ async fn run(
                     let _ = events.send(DExtraEvent::Lost("no packets from the reflector for 30 s, relinking".into())).await;
                 }
             }
+            Some(p) = tx.recv() => {
+                if linked {
+                    send(encode_tx(&p)).await;
+                }
+            }
             _ = stop.recv() => {
                 send(DISCONNECT.to_vec()).await;
                 send(DISCONNECT.to_vec()).await;
@@ -371,5 +398,48 @@ mod tests {
         assert_eq!(e[0].ip, "1.2.3.4");
         assert!(e[0].active);
         assert!(!e[1].active);
+    }
+}
+
+#[cfg(test)]
+mod tx_tests {
+    use super::*;
+    use crate::dstar::{DsvtVoice, Header};
+
+    #[test]
+    fn tx_packets_match_what_ref_servers_send() {
+        let h = Header {
+            flags: [0; 3],
+            rpt1: Callsign::new("KQ4WLR B"),
+            rpt2: Callsign::new("REF030 C"),
+            ur: Callsign::CQCQCQ,
+            my: Callsign::new("KQ4WLR"),
+            suffix: *b"9700",
+        };
+        let p = encode_tx(&TxPacket::Header {
+            stream_id: 0x1234,
+            header: h,
+        });
+        assert_eq!(p.len(), 58);
+        assert_eq!(&p[..2], &[0x3A, 0x80]);
+        assert_eq!(&p[2..6], b"DSVT");
+        assert_eq!(&p[10..14], &[0x20, 0x00, 0x01, 0x01]);
+        assert!(matches!(classify(&p), Reply::Dv(Dsvt::Header { .. }, _)));
+        let mut v = DsvtVoice {
+            stream_id: 0x1234,
+            seq: 3,
+            last: false,
+            ambe: [1; 9],
+            slow_data: [2; 3],
+        };
+        let p = encode_tx(&TxPacket::Voice(v.clone()));
+        assert_eq!(p.len(), 29);
+        assert_eq!(&p[..2], &[0x1D, 0x80]);
+        v.last = true;
+        let p = encode_tx(&TxPacket::Voice(v));
+        assert_eq!(p.len(), 32);
+        assert_eq!(&p[..2], &[0x20, 0x80]);
+        assert_eq!(p[16], 0x43);
+        assert!(matches!(classify(&p), Reply::Dv(Dsvt::Voice { .. }, _)));
     }
 }
