@@ -194,6 +194,7 @@ function renderStatus() {
   if (!status) return;
   const r = status.radio, g = status.gateway, f = status.reflector;
   renderChips();
+  renderTest();
 
   const linked = f.state === "linked" || f.state === "linking";
   $("btn-link").textContent = linked ? "Unlink" : "Link";
@@ -315,6 +316,34 @@ $("btn-link").addEventListener("click", async () => {
     setMsg("link-msg", "Not connected to the radio yet: you'll see who is talking here, but no audio reaches the radio until you press Connect above.");
   }
   await call("link", { name: selected.name, module: $("sel-module").value }, "link-msg");
+});
+
+// ---------- audio test ----------
+function renderTest() {
+  const t = status?.test;
+  if (!t) return;
+  const btn = $("btn-replay");
+  btn.disabled = !t.replay_from || t.playing;
+  btn.textContent = t.playing ? "Playing…" : "▶ Play";
+  btn.classList.toggle("playing", t.playing);
+  $("replay-info").textContent = t.replay_from
+    ? `Plays ${t.replay_from}'s last transmission (${t.replay_seconds.toFixed(0)} s) to the radio again, so you can check the audio any time.`
+    : "Plays the last transmission heard to the radio again. Available once someone has talked on the reflector.";
+  $("echo").checked = t.echo;
+  $("echo-info").textContent = t.echo
+    ? (t.last_radio_seconds != null
+      ? `On. Heard your last transmission (${t.last_radio_seconds.toFixed(1)} s). Key up again to repeat. Turn off when done.`
+      : "On. Key up, say a few words, let go: you'll hear yourself after a second and a half. Set the radio's TO field to CQCQCQ first. Nothing goes to the reflector.")
+    : "Like a parrot: key up, talk, let go, and the app plays you back through the radio. Nothing is sent to the reflector.";
+}
+$("btn-replay").addEventListener("click", async () => {
+  setMsg("test-msg", "");
+  if (status?.radio?.state !== "connected") { setMsg("test-msg", "Connect to the radio first.", "bad"); return; }
+  await call("replay_last", {}, "test-msg");
+});
+$("echo").addEventListener("change", async (e) => {
+  setMsg("test-msg", "");
+  await call("set_echo", { on: e.target.checked }, "test-msg");
 });
 
 // ---------- setup ----------

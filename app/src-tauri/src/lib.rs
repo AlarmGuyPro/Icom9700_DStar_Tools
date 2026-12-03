@@ -209,6 +209,24 @@ async fn unlink(state: State<'_, AppState>) -> Res<()> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn replay_last(state: State<'_, AppState>) -> Res<()> {
+    state
+        .commands
+        .send(Command::ReplayLast)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_echo(state: State<'_, AppState>, on: bool) -> Res<()> {
+    state
+        .commands
+        .send(Command::SetEcho(on))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 struct DirectoryView {
     reflectors: Vec<ReflectorEntry>,
@@ -500,6 +518,8 @@ pub fn run() {
             open_qrz,
             open_log_folder,
             export_diagnostics,
+            replay_last,
+            set_echo,
         ])
         .build(tauri::generate_context!());
     let app = match app {

@@ -29,6 +29,7 @@ pub mod icom;
 pub mod linker;
 pub mod net;
 pub mod playout;
+pub mod replay;
 pub mod service;
 pub mod streams;
 

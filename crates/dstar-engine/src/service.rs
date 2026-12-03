@@ -77,6 +77,10 @@ pub enum Command {
     /// Unlink, put the radio back, log out and stop. The sender, if any,
     /// is told when that is done.
     Shutdown(Option<tokio::sync::oneshot::Sender<()>>),
+    /// Play the last transmission heard from the reflector to the radio again.
+    ReplayLast,
+    /// Echo test: play each of your own transmissions back to the radio.
+    SetEcho(bool),
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -200,6 +204,19 @@ pub struct Status {
     pub reflector: ReflectorStatus,
     pub playout: PlayoutStats,
     pub frames_to_radio: u64,
+    pub test: TestStatus,
+}
+
+/// The audio test tools: replaying the last transmission and the echo test.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TestStatus {
+    pub echo: bool,
+    /// Who the replayable transmission is from, if there is one.
+    pub replay_from: Option<String>,
+    pub replay_seconds: f64,
+    pub playing: bool,
+    /// Your last transmission's length, once the echo test has heard one.
+    pub last_radio_seconds: Option<f64>,
 }
 
 /// One transmission heard, from the reflector or from your own radio.
@@ -285,6 +302,7 @@ struct State {
     refl: Option<DExtraHandle>,
     linking: Option<tokio::task::JoinHandle<Result<linker::Linked, linker::LinkError>>>,
     playout: Playout,
+    replay: crate::replay::Replay,
     heard: HashMap<(String, u16), Heard>,
     dirty: bool,
 }
@@ -628,9 +646,21 @@ impl State {
                 ))
                 .await;
             }
-            G3Event::Stream(ev) => self.on_stream("radio", ev).await,
-            // Listen-only for now: nothing from the radio goes to the reflector.
-            G3Event::Voice(_) | G3Event::Header { .. } => {}
+            G3Event::Stream(ev) => {
+                if let StreamEvent::End { stream_id, .. } = &ev {
+                    self.replay.radio_end(*stream_id, Instant::now());
+                }
+                self.on_stream("radio", ev).await
+            }
+            // Listen-only for now: nothing from the radio goes to the
+            // reflector. It is recorded for the echo test.
+            G3Event::Header { stream_id, raw } => {
+                if let Some(Dsvt::Header { mut header, .. }) = Dsvt::parse(&raw) {
+                    header.ur = crate::Callsign::new("CQCQCQ");
+                    self.replay.radio_header(stream_id, &header);
+                }
+            }
+            G3Event::Voice(v) => self.replay.radio_voice(&v, Instant::now()),
             G3Event::Unknown { .. } | G3Event::Ignored { .. } => {}
         }
     }
@@ -668,13 +698,23 @@ impl State {
                 self.status.reflector.detail = Some(why);
                 self.dirty = true;
             }
-            DExtraEvent::Stream(ev) => self.on_stream("reflector", ev).await,
+            DExtraEvent::Stream(ev) => {
+                if let StreamEvent::End { stream_id, .. } = &ev {
+                    self.replay.reflector_end(*stream_id);
+                    self.dirty = true;
+                }
+                self.on_stream("reflector", ev).await
+            }
             DExtraEvent::Header { stream_id, raw } => {
                 if let Some(Dsvt::Header { header, .. }) = Dsvt::parse(&raw) {
+                    self.replay.reflector_header(stream_id, &header);
                     self.playout.header(stream_id, &header, now);
                 }
             }
-            DExtraEvent::Voice(v) => self.playout.voice(v, now),
+            DExtraEvent::Voice(v) => {
+                self.replay.reflector_voice(&v);
+                self.playout.voice(v, now)
+            }
             DExtraEvent::Unknown { .. } => {}
         }
     }
@@ -777,7 +817,13 @@ impl State {
     }
 
     async fn pace(&mut self) {
-        let pkts = self.playout.poll(Instant::now());
+        let now = Instant::now();
+        let was = self.replay.is_playing();
+        self.replay.pace(&mut self.playout, now);
+        if was != self.replay.is_playing() {
+            self.dirty = true;
+        }
+        let pkts = self.playout.poll(now);
         if pkts.is_empty() {
             return;
         }
@@ -857,6 +903,7 @@ async fn run(
         refl: None,
         linking: None,
         playout: Playout::new(),
+        replay: crate::replay::Replay::default(),
         heard: HashMap::new(),
         dirty: true,
     };
@@ -877,6 +924,21 @@ async fn run(
                 Some(Command::Unlink) => {
                     info!("command: unlink");
                     st.unlink().await
+                }
+                Some(Command::ReplayLast) => {
+                    match st.replay.last_reflector.clone() {
+                        Some(r) => {
+                            info!("command: play the last transmission again ({} frames from {})", r.frames.len(), r.header.my);
+                            st.replay.play(r, Instant::now());
+                        }
+                        None => info!("command: play last again, but nothing has been heard yet"),
+                    }
+                    st.dirty = true;
+                }
+                Some(Command::SetEcho(on)) => {
+                    info!("command: echo test {}", if on { "on" } else { "off" });
+                    st.replay.echo = on;
+                    st.dirty = true;
                 }
                 Some(Command::Shutdown(done)) => {
                     st.unlink().await;
@@ -927,6 +989,21 @@ async fn run(
         if st.dirty {
             st.dirty = false;
             st.status.playout = st.playout.stats;
+            st.status.test = TestStatus {
+                echo: st.replay.echo,
+                replay_from: st.replay.last_reflector.as_ref().map(|r| trim(r.header.my)),
+                replay_seconds: st
+                    .replay
+                    .last_reflector
+                    .as_ref()
+                    .map_or(0.0, |r| r.frames.len() as f64 * 0.02),
+                playing: st.replay.is_playing(),
+                last_radio_seconds: st
+                    .replay
+                    .last_radio
+                    .as_ref()
+                    .map(|r| r.frames.len() as f64 * 0.02),
+            };
             let s = st.status.clone();
             st.emit(ServiceEvent::Status(s)).await;
         }
