@@ -81,6 +81,8 @@ pub enum Command {
     ReplayLast,
     /// Echo test: play each of your own transmissions back to the radio.
     SetEcho(bool),
+    /// Set the radio's TO (UR) call sign over CI-V, keeping R1 and R2.
+    SetRadioTo(String),
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -99,6 +101,8 @@ pub struct RadioStatus {
     /// in Terminal Mode and answers them otherwise, and it contacts the
     /// gateway only in Terminal Mode. `None` until there is evidence.
     pub terminal_mode: Option<bool>,
+    /// The radio's TO (UR) call sign, as last read.
+    pub to_call: Option<String>,
     /// Settings read from the radio over CI-V when it connects (read only),
     /// by name, for the Status page and diagnostics.
     pub settings: std::collections::BTreeMap<String, String>,
@@ -307,6 +311,9 @@ struct State {
     link_from: Option<(String, char)>,
     /// The radio stream being sent to the reflector, and its next sequence number.
     tx_stream: Option<(u16, u8)>,
+    /// UR, R1, R2 as last read from the radio.
+    radio_calls: Option<[u8; 24]>,
+    to_write_pending: bool,
     heard: HashMap<(String, u16), Heard>,
     dirty: bool,
 }
@@ -558,7 +565,30 @@ impl State {
                     self.setting_reads_pending -= 1;
                     debug!("radio refused a settings read");
                 }
+                Reply::Ng if self.to_write_pending => {
+                    self.to_write_pending = false;
+                    warn!("the radio refused the TO call sign change");
+                    let _ = self.events.send(ServiceEvent::Note(
+                        "the radio refused the TO change over the network; set TO to CQCQCQ on the radio".into(),
+                    )).await;
+                }
+                Reply::Ok if self.to_write_pending => {
+                    self.to_write_pending = false;
+                    info!("the radio accepted the TO call sign change");
+                    if let Some(r) = &self.radio {
+                        r.send_civ(self.civ_addr, &[0x1F, 0x01]).await;
+                    }
+                }
                 Reply::Other(body) if setting_reply(&body).is_some() => {
+                    if let [0x1F, 0x01, rest @ ..] = body.as_slice() {
+                        if rest.len() >= 24 {
+                            let mut calls = [0u8; 24];
+                            calls.copy_from_slice(&rest[..24]);
+                            self.radio_calls = Some(calls);
+                            st.to_call =
+                                Some(String::from_utf8_lossy(&calls[..8]).trim_end().to_string());
+                        }
+                    }
                     let (name, value) = setting_reply(&body).unwrap();
                     self.setting_reads_pending = self.setting_reads_pending.saturating_sub(1);
                     info!("radio setting {name}: {value}");
@@ -628,6 +658,10 @@ impl State {
         self.polls = self.polls.wrapping_add(1);
         if self.ask_freq || self.polls % 10 == 0 {
             r.send_civ(self.civ_addr, &[civ::CMD_READ_FREQ]).await;
+        }
+        // Keep the TO call sign current; it changes on the radio.
+        if self.polls % 10 == 5 {
+            r.send_civ(self.civ_addr, &[0x1F, 0x01]).await;
         }
         r.send_civ(self.civ_addr, &[civ::CMD_READ_MODE]).await;
         r.send_civ(self.civ_addr, &civ::CMD_TX_STATUS).await;
@@ -897,6 +931,21 @@ impl State {
         self.tx_stream = Some((stream_id, 0));
     }
 
+    /// Writes the radio's TO call sign (CI-V 1F 01), keeping R1 and R2 as
+    /// read, then reads it back.
+    async fn set_radio_to(&mut self, to: &str) {
+        let (Some(r), Some(calls)) = (&self.radio, self.radio_calls) else {
+            self.note("connect to the radio first").await;
+            return;
+        };
+        let mut body = vec![0x1F, 0x01];
+        body.extend_from_slice(&crate::Callsign::new(to).0);
+        body.extend_from_slice(&calls[8..24]);
+        info!("setting the radio's TO to {to:?}");
+        self.to_write_pending = true;
+        r.send_civ(self.civ_addr, &body).await;
+    }
+
     async fn pace(&mut self) {
         let now = Instant::now();
         let was = self.replay.is_playing();
@@ -998,6 +1047,8 @@ async fn run(
         replay: crate::replay::Replay::default(),
         link_from: None,
         tx_stream: None,
+        radio_calls: None,
+        to_write_pending: false,
         heard: HashMap::new(),
         dirty: true,
     };
@@ -1029,6 +1080,7 @@ async fn run(
                     }
                     st.dirty = true;
                 }
+                Some(Command::SetRadioTo(to)) => st.set_radio_to(&to).await,
                 Some(Command::SetEcho(on)) => {
                     info!("command: echo test {}", if on { "on" } else { "off" });
                     st.replay.echo = on;

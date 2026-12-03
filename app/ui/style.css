@@ -302,3 +302,11 @@ pre.log {
 .switch input:checked + span { background: var(--ok); }
 .switch input:checked + span::after { transform: translateX(20px); }
 .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- favourites pick list ---------- */
+.favpick { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+.favpick select { width: 100%; }
+.star-btn { border: 0; background: none; padding: 0 4px; font-size: 20px; color: var(--idle); vertical-align: 2px; }
+.star-btn.on { color: var(--talk); }
+.callout.info { background: color-mix(in srgb, var(--accent) 10%, var(--card)); border-left-color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.callout.info .callout-icon { background: var(--accent); }

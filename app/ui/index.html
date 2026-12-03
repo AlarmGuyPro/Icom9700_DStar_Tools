@@ -50,6 +50,16 @@
       </div>
 
       <!-- Terminal Mode instructions, shown until the radio is in it -->
+      <div class="card callout info" id="to-callout" hidden>
+        <div class="callout-icon">i</div>
+        <div class="callout-body">
+          <h3>Your radio's TO is set to <span id="to-value"></span></h3>
+          <p class="muted">That's the radio's own setting, not the app's link. The app decides which reflector you're on (see Reflector above). To talk on the reflector, TO must be <b>CQCQCQ</b>; listening works either way.</p>
+          <div class="row"><button class="primary" id="btn-set-to">Set TO to CQCQCQ</button><span class="small muted">or on the radio, choose TO › CQCQCQ.</span></div>
+          <div class="msg" id="to-msg"></div>
+        </div>
+      </div>
+
       <div class="card callout" id="term-callout" hidden>
         <div class="callout-icon">!</div>
         <div class="callout-body">
@@ -78,10 +88,14 @@
           </div>
 
           <div class="card">
+            <label class="favpick">
+              <span class="label">Favourites</span>
+              <select id="fav-pick"></select>
+            </label>
             <div class="linkbar">
               <div class="current">
                 <div class="label">Reflector</div>
-                <div class="big" id="sel-name">Choose one</div>
+                <div class="big"><span id="sel-name">Choose one</span> <button class="star-btn" id="sel-star" title="Add to favourites">☆</button></div>
                 <div class="muted small" id="sel-detail"></div>
               </div>
               <label class="module">Module

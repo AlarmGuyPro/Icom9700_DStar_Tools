@@ -195,6 +195,8 @@ function renderStatus() {
   const r = status.radio, g = status.gateway, f = status.reflector;
   renderChips();
   renderTest();
+  renderTo();
+  renderFavPick();
 
   const linked = f.state === "linked" || f.state === "linking";
   $("btn-link").textContent = linked ? "Unlink" : "Link";
@@ -264,6 +266,7 @@ function choose(name, module) {
   $("sel-detail").textContent = "Press Link to listen.";
   setMsg("link-msg", "");
   renderPicker();
+  if (typeof renderFavPick === "function" && settings) renderFavPick();
 }
 function favKey(name, module) { return `${name} ${module}`; }
 function pickItem(name, module, desc) {
@@ -298,12 +301,13 @@ document.querySelectorAll(".picks").forEach((ul) => ul.addEventListener("click",
     const on = !star.classList.contains("on");
     settings.favourites = await call("set_favourite", { entry: star.dataset.fav, on });
     renderPicker();
+    renderFavPick();
     return;
   }
   const li = e.target.closest("li[data-name]");
   if (li) choose(li.dataset.name, li.dataset.module || undefined);
 }));
-$("sel-module").addEventListener("change", () => { if (selected) selected.module = $("sel-module").value; });
+$("sel-module").addEventListener("change", () => { if (selected) selected.module = $("sel-module").value; renderFavPick(); });
 $("btn-link").addEventListener("click", async () => {
   setMsg("link-msg", "");
   const f = status?.reflector;
@@ -316,6 +320,54 @@ $("btn-link").addEventListener("click", async () => {
     setMsg("link-msg", "Not connected to the radio yet: you'll see who is talking here, but no audio reaches the radio until you press Connect above.");
   }
   await call("link", { name: selected.name, module: $("sel-module").value }, "link-msg");
+});
+
+// ---------- radio TO field ----------
+function renderTo() {
+  const r = status?.radio || {};
+  const to = (r.to_call || "").trim();
+  const show = r.state === "connected" && to && to !== "CQCQCQ";
+  $("to-callout").hidden = !show;
+  if (show) $("to-value").textContent = `"${to}"`;
+}
+$("btn-set-to").addEventListener("click", async () => {
+  setMsg("to-msg", "Asking the radio…");
+  await call("set_radio_to", { to: "CQCQCQ" }, "to-msg");
+  setTimeout(() => {
+    const to = (status?.radio?.to_call || "").trim();
+    if (to === "CQCQCQ") setMsg("to-msg", "");
+    else setMsg("to-msg", "The radio didn't take the change over the network. Please set TO to CQCQCQ on the radio.", "bad");
+  }, 2500);
+});
+
+// ---------- favourites pick list ----------
+function renderFavPick() {
+  const favs = settings?.favourites || [];
+  const sel = $("fav-pick");
+  const cur = selected ? `${selected.name} ${$("sel-module").value || selected.module}` : "";
+  sel.innerHTML = favs.length
+    ? `<option value="">Choose a favourite…</option>` + favs.map((f) => `<option ${f === cur ? "selected" : ""}>${esc(f)}</option>`).join("")
+    : `<option value="">None yet: press ☆ next to a reflector to add it</option>`;
+  sel.disabled = !favs.length;
+  const star = $("sel-star");
+  const on = !!cur && favs.includes(cur);
+  star.textContent = on ? "★" : "☆";
+  star.classList.toggle("on", on);
+  star.title = on ? "Remove from favourites" : "Add to favourites";
+  star.hidden = !selected;
+}
+$("fav-pick").addEventListener("change", (e) => {
+  if (!e.target.value) return;
+  const [n, m] = e.target.value.split(" ");
+  choose(n, m);
+});
+$("sel-star").addEventListener("click", async () => {
+  if (!selected) return;
+  const key = `${selected.name} ${$("sel-module").value || selected.module}`;
+  const on = !(settings.favourites || []).includes(key);
+  settings.favourites = await call("set_favourite", { entry: key, on });
+  renderPicker();
+  renderFavPick();
 });
 
 // ---------- audio test ----------

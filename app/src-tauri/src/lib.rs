@@ -219,6 +219,15 @@ async fn replay_last(state: State<'_, AppState>) -> Res<()> {
 }
 
 #[tauri::command]
+async fn set_radio_to(state: State<'_, AppState>, to: String) -> Res<()> {
+    state
+        .commands
+        .send(Command::SetRadioTo(to))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn set_echo(state: State<'_, AppState>, on: bool) -> Res<()> {
     state
         .commands
@@ -520,6 +529,7 @@ pub fn run() {
             export_diagnostics,
             replay_last,
             set_echo,
+            set_radio_to,
         ])
         .build(tauri::generate_context!());
     let app = match app {
