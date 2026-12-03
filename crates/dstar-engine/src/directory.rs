@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use crate::guide::Guide;
 use crate::hosts::{
     HostBook, BUNDLED_DEXTRA, BUNDLED_DPLUS, PISTAR_DEXTRA_URL, PISTAR_DPLUS_URL, PISTAR_XLX_URL,
 };
@@ -98,6 +99,8 @@ pub struct Directory {
     dplus: HostBook,
     dextra: HostBook,
     pub sources: Vec<SourceStatus>,
+    /// Descriptions, countries and nets for the picker.
+    pub guide: Guide,
 }
 
 fn now_unix() -> u64 {
@@ -125,6 +128,7 @@ impl Directory {
             dplus: HostBook::new(),
             dextra: HostBook::new(),
             sources: vec![],
+            guide: Guide::load(cache_dir),
         };
         d.rebuild(&[]);
         d
@@ -186,6 +190,18 @@ impl Directory {
             updated_unix: None,
             error: None,
         });
+        for (id, label, entries, path) in self.guide.cached_counts() {
+            sources.push(SourceStatus {
+                id: id.into(),
+                label: label.into(),
+                entries,
+                updated_unix: mtime_unix(&path),
+                error: errors
+                    .iter()
+                    .find(|(e, _)| *e == id)
+                    .map(|(_, e)| e.clone()),
+            });
+        }
         self.dplus = dplus;
         self.dextra = dextra;
         self.sources = sources;
@@ -234,6 +250,11 @@ impl Directory {
                     warn!("{} download failed: {e}", s.label);
                     errors.push((s.id, e));
                 }
+            }
+        }
+        for (id, _, _, err) in self.guide.refresh(&agent) {
+            if let Some(e) = err {
+                errors.push((id, e));
             }
         }
         self.rebuild(&errors);

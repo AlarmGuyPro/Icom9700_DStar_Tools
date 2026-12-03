@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use dstar_engine::capture::Capture;
 use dstar_engine::directory::{Directory, ReflectorEntry, SourceStatus, EXTRA_FILE};
+use dstar_engine::guide::GuideView;
 use dstar_engine::linker::LinkRequest;
 use dstar_engine::net::local_ipv4_toward;
 use dstar_engine::service::{self, Command, Heard, RadioSettings, ServiceEvent, Status};
@@ -241,6 +242,7 @@ struct DirectoryView {
     reflectors: Vec<ReflectorEntry>,
     sources: Vec<SourceStatus>,
     extra_file: String,
+    guide: GuideView,
 }
 
 fn directory_view(state: &AppState) -> DirectoryView {
@@ -249,6 +251,7 @@ fn directory_view(state: &AppState) -> DirectoryView {
         reflectors: d.list(),
         sources: d.sources.clone(),
         extra_file: state.cache_dir.join(EXTRA_FILE).display().to_string(),
+        guide: d.guide.view.clone(),
     }
 }
 

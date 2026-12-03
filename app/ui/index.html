@@ -136,10 +136,15 @@
 
         <div class="col">
           <div class="card">
-            <input id="search" type="search" placeholder="Search reflectors, e.g. REF030 or XLX307" autocomplete="off">
+            <input id="search" type="search" placeholder="Search: REF030, XLX307, a country, a net or a group" autocomplete="off">
+            <div class="ref-info" id="ref-info" hidden></div>
             <h3>Good first stops</h3>
             <p class="muted small">Busy places where you are likely to hear someone.</p>
             <ul class="picks" id="first-stops"></ul>
+            <h3>Nets coming up</h3>
+            <p class="muted small" id="nets-from"></p>
+            <ul class="picks" id="nets"></ul>
+            <button class="ghost small" id="nets-more" hidden></button>
             <h3>Favourites</h3>
             <ul class="picks" id="favourites"><li class="muted small">Star a reflector to keep it here.</li></ul>
             <h3>All reflectors <span class="muted small" id="all-count"></span></h3>
@@ -259,6 +264,7 @@
     </div>
   </div>
 
+  <script src="guide.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

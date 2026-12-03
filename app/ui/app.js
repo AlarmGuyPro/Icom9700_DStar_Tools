@@ -280,17 +280,23 @@ function pickItem(name, module, desc) {
     ${module ? `<button class="star ${fav ? "on" : ""}" data-fav="${esc(key)}" title="Favourite">${fav ? "★" : "☆"}</button>` : ""}
   </li>`;
 }
+function firstStops() {
+  const g = (directory.guide?.notes || []).filter((n) => n.first_stop && n.module);
+  return g.length ? g : FIRST_STOPS;
+}
 function renderPicker() {
-  $("first-stops").innerHTML = FIRST_STOPS.map((r) => pickItem(r.name, r.module, r.desc)).join("");
+  $("first-stops").innerHTML = firstStops().map((r) => pickItem(r.name, r.module, r.group ? `${r.group}: ${r.desc}` : r.desc)).join("");
+  renderNets();
+  renderRefInfo();
   const favs = settings?.favourites || [];
   $("favourites").innerHTML = favs.length
-    ? favs.map((f) => { const [n, m] = f.split(" "); return pickItem(n, m, ""); }).join("")
+    ? favs.map((f) => { const [n, m] = f.split(" "); return pickItem(n, m, shortInfo(n, m)); }).join("")
     : '<li class="muted small">Star a reflector to keep it here.</li>';
   const q = $("search").value.trim().toUpperCase();
-  const all = directory.reflectors.filter((r) => !q || r.name.includes(q));
+  const all = q ? directory.reflectors.filter((r) => r.name.includes(q) || searchIndex.get(r.name)?.includes(q)) : directory.reflectors;
   $("all-count").textContent = `(${directory.reflectors.length})`;
   $("all").innerHTML = all.slice(0, 300).map((r) =>
-    pickItem(r.name, "", r.protocol === "dplus" ? "DPlus" : "DExtra")).join("")
+    pickItem(r.name, "", shortInfo(r.name) || (r.protocol === "dplus" ? "DPlus" : "DExtra"))).join("")
     + (all.length > 300 ? `<li class="muted small">${all.length - 300} more; type to narrow the list.</li>` : "");
 }
 $("search").addEventListener("input", renderPicker);
@@ -307,7 +313,7 @@ document.querySelectorAll(".picks").forEach((ul) => ul.addEventListener("click",
   const li = e.target.closest("li[data-name]");
   if (li) choose(li.dataset.name, li.dataset.module || undefined);
 }));
-$("sel-module").addEventListener("change", () => { if (selected) selected.module = $("sel-module").value; renderFavPick(); });
+$("sel-module").addEventListener("change", () => { if (selected) selected.module = $("sel-module").value; renderFavPick(); renderRefInfo(); });
 $("btn-link").addEventListener("click", async () => {
   setMsg("link-msg", "");
   const f = status?.reflector;
@@ -556,8 +562,13 @@ function renderSources() {
     `<tr><td>${esc(s.label)}</td><td>${s.entries ? `${s.entries} entries` : "not downloaded yet"}${s.updated_unix ? ", " + new Date(s.updated_unix * 1000).toLocaleDateString() : ""}${s.error ? `<br><span class="msg bad" title="${esc(s.error)}">Last download failed${s.entries ? "; using the saved copy" : ""}.</span>` : ""}</td></tr>`).join("");
   $("extra-file").textContent = directory.extra_file || "";
 }
+let searchIndex = new Map();
+function buildSearchIndex() {
+  searchIndex = new Map(directory.reflectors.map((r) => [r.name, searchText(r.name)]));
+}
 async function loadDirectory() {
   directory = await invoke("get_directory");
+  buildSearchIndex();
   renderSources();
   renderPicker();
 }
@@ -566,6 +577,7 @@ $("btn-refresh").addEventListener("click", async (e) => {
   e.target.textContent = "Downloading…";
   try {
     directory = await invoke("refresh_directory");
+    buildSearchIndex();
     renderSources();
     renderPicker();
   } finally {

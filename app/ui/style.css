@@ -310,3 +310,6 @@ pre.log {
 .star-btn.on { color: var(--talk); }
 .callout.info { background: color-mix(in srgb, var(--accent) 10%, var(--card)); border-left-color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 .callout.info .callout-icon { background: var(--accent); }
+.ref-info { margin: 10px 0 4px; padding: 10px 12px; border-radius: 8px; background: var(--card-2); font-size: 13px; display: grid; gap: 3px; }
+.ref-info[hidden] { display: none; }
+#nets-more { margin: -6px 0 12px; padding: 2px 0; }
