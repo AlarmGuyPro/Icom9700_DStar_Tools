@@ -92,6 +92,9 @@ pub struct ReflectorEntry {
     pub name: String,
     pub protocol: Protocol,
     pub addresses: usize,
+    /// Best guess at where it is: the XLX directory, else a callsign or
+    /// country domain in one of its host names.
+    pub country: Option<String>,
 }
 
 pub struct Directory {
@@ -277,14 +280,31 @@ impl Directory {
                         continue;
                     }
                 }
+                let hosts = book.candidates(name);
                 out.push(ReflectorEntry {
                     name: name.clone(),
                     protocol,
-                    addresses: book.candidates(name).len(),
+                    addresses: hosts.len(),
+                    country: self.country(name, &hosts),
                 });
             }
         }
         out
+    }
+
+    fn country(&self, name: &str, hosts: &[String]) -> Option<String> {
+        let num = name.get(3..).unwrap_or("");
+        if name.starts_with("XLX") || name.starts_with("XRF") {
+            if let Some(x) = self.guide.view.xlx.get(&format!("XLX{num}")) {
+                if !x.country.trim().is_empty() {
+                    return Some(x.country.trim().to_string());
+                }
+            }
+        }
+        hosts
+            .iter()
+            .find_map(|h| crate::guide::country_from_host(h))
+            .map(str::to_string)
     }
 
     /// Every host to try for a reflector, best first.

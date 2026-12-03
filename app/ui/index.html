@@ -172,7 +172,11 @@
             <button class="ghost small" id="nets-more" hidden></button>
             <h3 id="favourites-h">Favourites</h3>
             <ul class="picks" id="favourites" aria-labelledby="favourites-h"><li class="muted small">Star a reflector to keep it here.</li></ul>
-            <h3 id="all-h">All reflectors <span class="muted small" id="all-count"></span></h3>
+            <div class="all-head">
+              <h3 id="all-h">All reflectors <span class="muted small" id="all-count"></span></h3>
+              <select id="country-filter" aria-label="Show reflectors in one country"><option value="">All countries</option></select>
+            </div>
+            <p class="muted small">Countries come from the XLX directory or the reflector's web address; REF reflectors mostly show Unknown.</p>
             <ul class="picks scroll" id="all" aria-labelledby="all-h"></ul>
           </div>
         </div>

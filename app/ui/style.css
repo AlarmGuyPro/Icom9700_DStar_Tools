@@ -347,3 +347,7 @@ pre.log {
 .picks li .pick:focus-visible, .picks .star:focus-visible, #nets-more:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
+.all-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.all-head h3 { margin-bottom: 0; }
+#country-filter { max-width: 55%; font-size: 12px; padding: 4px 6px; }
+.picks .country { font-size: 12px; min-width: 92px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

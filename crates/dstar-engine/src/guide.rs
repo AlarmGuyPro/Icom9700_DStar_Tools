@@ -257,6 +257,104 @@ impl Guide {
     }
 }
 
+// ---------- countries ----------
+
+/// Country-code top-level domains seen in reflector host names.
+const CC_TLDS: &[(&str, &str)] = &[
+    ("ar", "Argentina"),
+    ("at", "Austria"),
+    ("au", "Australia"),
+    ("be", "Belgium"),
+    ("bg", "Bulgaria"),
+    ("br", "Brazil"),
+    ("ca", "Canada"),
+    ("ch", "Switzerland"),
+    ("cl", "Chile"),
+    ("co", "Colombia"),
+    ("cz", "Czech Republic"),
+    ("de", "Germany"),
+    ("dk", "Denmark"),
+    ("ee", "Estonia"),
+    ("es", "Spain"),
+    ("fi", "Finland"),
+    ("fr", "France"),
+    ("gr", "Greece"),
+    ("hr", "Croatia"),
+    ("hu", "Hungary"),
+    ("ie", "Ireland"),
+    ("il", "Israel"),
+    ("in", "India"),
+    ("is", "Iceland"),
+    ("it", "Italy"),
+    ("jp", "Japan"),
+    ("tokyo", "Japan"),
+    ("kr", "South Korea"),
+    ("lt", "Lithuania"),
+    ("lu", "Luxembourg"),
+    ("lv", "Latvia"),
+    ("mx", "Mexico"),
+    ("my", "Malaysia"),
+    ("nl", "Netherlands"),
+    ("no", "Norway"),
+    ("nz", "New Zealand"),
+    ("ph", "Philippines"),
+    ("pl", "Poland"),
+    ("pt", "Portugal"),
+    ("ro", "Romania"),
+    ("rs", "Serbia"),
+    ("ru", "Russia"),
+    ("se", "Sweden"),
+    ("si", "Slovenia"),
+    ("sk", "Slovakia"),
+    ("th", "Thailand"),
+    ("tr", "Turkey"),
+    ("tw", "Taiwan"),
+    ("ua", "Ukraine"),
+    ("uk", "United Kingdom"),
+    ("us", "United States"),
+    ("za", "South Africa"),
+];
+
+/// True for something shaped like an amateur callsign: a prefix, one
+/// digit, then one to four letters (e.g. KB8ZGL, OE3XHT, IZ0RIN).
+fn looks_like_callsign(s: &str) -> bool {
+    let b = s.as_bytes();
+    if !(4..=7).contains(&b.len()) || !b.iter().all(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    // Last digit, followed only by letters.
+    let Some(d) = b.iter().rposition(|c| c.is_ascii_digit()) else {
+        return false;
+    };
+    let suffix = &b[d + 1..];
+    let prefix = &b[..d];
+    (1..=4).contains(&suffix.len())
+        && suffix.iter().all(|c| c.is_ascii_alphabetic())
+        && (1..=3).contains(&prefix.len())
+        && prefix.iter().any(|c| c.is_ascii_alphabetic())
+}
+
+/// Words in host names that look like callsigns but aren't.
+const NOT_CALLSIGNS: &[&str] = &["C4FM", "UP4DAR", "M17", "P25"];
+
+/// A best guess at a reflector's country from one of its host names: a
+/// country-code domain, else a callsign in the name (the owner's).
+pub fn country_from_host(host: &str) -> Option<&'static str> {
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+    let labels: Vec<String> = host.split('.').map(|l| l.to_ascii_uppercase()).collect();
+    let tld = labels.last()?.to_ascii_lowercase();
+    if let Some((_, c)) = CC_TLDS.iter().find(|(t, _)| *t == tld) {
+        return Some(c);
+    }
+    labels
+        .iter()
+        .flat_map(|l| l.split('-'))
+        .filter(|p| looks_like_callsign(p) && !NOT_CALLSIGNS.contains(p))
+        .find_map(crate::lookup::country_for)
+}
+
 // ---------- XLX directory ----------
 
 /// The text of the first `<tag>…</tag>` in `s`, trimmed and unescaped.
@@ -530,6 +628,28 @@ mod tests {
         assert_eq!(a.dashboard, "http://xlx307.example.org/");
         assert_eq!(a.last_contact_unix, Some(1764770000));
         assert_eq!(m["XLX021"].comment, "Pegasus");
+    }
+
+    #[test]
+    fn countries_from_host_names() {
+        assert_eq!(country_from_host("xrf030.oe3xht.at"), Some("Austria"));
+        assert_eq!(
+            country_from_host("xrf004.kb8zgl.net"),
+            Some("United States")
+        );
+        assert_eq!(country_from_host("xrf014.iz0rin.it"), Some("Italy"));
+        assert_eq!(country_from_host("xlx001.homepc.it"), Some("Italy"));
+        assert_eq!(country_from_host("ref001.dstargateway.org"), None);
+        assert_eq!(country_from_host("xrf006.xrefl.net"), None);
+        assert_eq!(country_from_host("44.1.2.3"), None);
+        assert_eq!(country_from_host("xlx.c4fm.se"), Some("Sweden"));
+        assert_eq!(
+            country_from_host("xrf270.reflector.up4dar.de"),
+            Some("Germany")
+        );
+        assert_eq!(country_from_host("c4fm.example.net"), None);
+        assert!(!looks_like_callsign("XRF030"));
+        assert!(!looks_like_callsign("DSTAR"));
     }
 
     #[test]
