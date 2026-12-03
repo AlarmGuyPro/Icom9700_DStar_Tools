@@ -106,6 +106,7 @@
             <div class="onair"><span class="pulse" aria-hidden="true"></span><span id="now-label">Nobody has talked yet</span></div>
             <a href="#" class="call" id="now-call" title="Look up on QRZ">—</a>
             <div class="suffix" id="now-suffix"></div>
+            <div class="where" id="now-where"></div>
             <div class="text" id="now-text"></div>
             <div class="meta" id="now-meta"></div>
           </section>
@@ -152,8 +153,8 @@
             <h3 id="heard-h">Recently heard</h3>
             <table class="heard">
               <caption class="sr-only">Recently heard transmissions, newest first</caption>
-              <thead><tr><th>Time</th><th>Callsign</th><th>Message</th><th>Length</th><th>Loss</th></tr></thead>
-              <tbody id="heard-body"><tr><td colspan="5" class="muted">Nothing yet.</td></tr></tbody>
+              <thead><tr><th>Time</th><th>Callsign</th><th>Where</th><th>Message</th><th>Length</th><th>Loss</th></tr></thead>
+              <tbody id="heard-body"><tr><td colspan="6" class="muted">Nothing yet.</td></tr></tbody>
             </table>
           </section>
         </div>
@@ -197,6 +198,7 @@
                 <label>Module you appear as on XRF/XLX <input name="local_module" maxlength="1"></label>
                 <label class="check"><input type="checkbox" name="set_dv"> Switch the radio to DV when connecting (and back when closing)</label>
                 <label class="check"><input type="checkbox" name="auto_connect"> Connect to the radio when the app starts</label>
+                <label class="check"><input type="checkbox" name="lookup_online"> Look up where stations are (city, state) in public callsign databases (RadioID.net, HamDB). The country always comes from the callsign.</label>
                 <label>Download new reflector lists every <input name="list_refresh_days" type="number" min="0" max="90" class="narrow"> days (0 = only by hand)</label>
               </details>
               <div class="row">

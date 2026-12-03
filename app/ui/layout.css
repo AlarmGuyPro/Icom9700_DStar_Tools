@@ -82,3 +82,5 @@ main:focus { outline: none; }
   .now .call { font-size: 38px; }
 }
 .theme .auto { font-size: 11px; font-weight: 600; }
+.now .where { font-size: 15px; font-weight: 600; margin-top: 4px; min-height: 1.2em; }
+.now .text { color: var(--muted); font-style: italic; }

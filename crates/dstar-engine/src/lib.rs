@@ -27,6 +27,7 @@ pub mod health;
 pub mod hosts;
 pub mod icom;
 pub mod linker;
+pub mod lookup;
 pub mod net;
 pub mod playout;
 pub mod replay;

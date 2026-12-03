@@ -189,6 +189,7 @@ function renderNow() {
     $("now-suffix").textContent = "";
     $("now-text").textContent = "";
     $("now-meta").textContent = "";
+    $("now-where").textContent = "";
     return;
   }
   card.classList.toggle("talking", !!cur.active);
@@ -200,10 +201,34 @@ function renderNow() {
   c.dataset.qrz = cur.callsign || "";
   c.setAttribute("aria-label", `${cur.callsign || "unknown"}: look up on QRZ`);
   $("now-suffix").textContent = cur.suffix ? "/" + cur.suffix : "";
-  $("now-text").textContent = cur.text || "";
+  $("now-text").textContent = cur.text ? `“${cur.text}”` : "";
+  showWhere(cur.callsign);
   const via = cur.rpt1 && cur.rpt1 !== cur.callsign ? "via " + cur.rpt1 : "";
   const len = cur.active ? fmtLen(Date.now() - cur.started_unix_ms) : fmtLen(cur.duration_ms);
   $("now-meta").textContent = [via, len, "click the callsign to look it up on QRZ"].filter(Boolean).join(" · ");
+}
+// Where a station is: "City, State, Country". Looked up once per callsign.
+const where = {};
+function whereText(i) {
+  return [i.city, i.state, i.country].filter(Boolean).join(", ");
+}
+function fetchWhere(c) {
+  if (!c || where[c]) return;
+  where[c] = "pending";
+  invoke("lookup_call", { callsign: c }).then((info) => {
+    where[c] = info;
+    if ($("now-call").dataset.qrz === c) $("now-where").textContent = whereText(info);
+    renderHeard();
+  }).catch(() => { delete where[c]; });
+}
+function showWhere(call) {
+  const c = String(call || "").trim();
+  $("now-where").textContent = whereFor(c);
+  fetchWhere(c);
+}
+function whereFor(call) {
+  const w = where[String(call || "").trim()];
+  return w && w !== "pending" ? whereText(w) : "";
 }
 function lossBadge(p) {
   const k = p < 2 ? "ok" : p < 6 ? "warn" : "bad";
@@ -216,10 +241,12 @@ function renderHeard() {
     .map((h) => `<tr class="${h.active ? "active" : ""}">
       <td>${esc(fmtTime(h.started_unix_ms))}</td>
       <td>${callLink(h.callsign)}${h.source === "radio" ? ' <span class="muted small">(you)</span>' : ""}</td>
+      <td>${esc(whereFor(h.callsign))}</td>
       <td>${esc(h.text || "")}</td>
       <td>${h.active ? "talking" : esc(fmtLen(h.duration_ms))}</td>
       <td>${h.active ? "" : lossBadge(h.loss_percent)}</td></tr>`);
-  $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="5" class="muted">Nothing yet.</td></tr>';
+  $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="6" class="muted">Nothing yet.</td></tr>';
+  heard.slice(0, 40).forEach((h) => fetchWhere(String(h.callsign || "").trim()));
   $("health-body").innerHTML = heard
     .filter((h) => !h.active)
     .slice(0, 60)
@@ -534,6 +561,7 @@ function fillForm() {
   form.set_dv.checked = s.set_dv;
   form.auto_connect.checked = s.auto_connect;
   form.list_refresh_days.value = s.list_refresh_days;
+  form.lookup_online.checked = s.lookup_online;
 }
 function readForm() {
   return {
@@ -547,6 +575,7 @@ function readForm() {
     set_dv: form.set_dv.checked,
     auto_connect: form.auto_connect.checked,
     list_refresh_days: parseInt(form.list_refresh_days.value || "0", 10),
+    lookup_online: form.lookup_online.checked,
   };
 }
 async function saveForm() {

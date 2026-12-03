@@ -44,6 +44,7 @@ struct AppState {
     cache_dir: PathBuf,
     log_dir: PathBuf,
     capture: Capture,
+    lookup: Arc<dstar_engine::lookup::Lookup>,
 }
 
 /// The rolling packet recording in the log folder: two files of at most
@@ -214,6 +215,20 @@ async fn replay_last(state: State<'_, AppState>) -> Res<()> {
     state
         .commands
         .send(Command::ReplayLast)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Where a station is: country from the callsign, city and state from
+/// public callsign databases when allowed.
+#[tauri::command]
+async fn lookup_call(
+    state: State<'_, AppState>,
+    callsign: String,
+) -> Res<dstar_engine::lookup::CallInfo> {
+    let online = state.settings.lock().unwrap().lookup_online;
+    let lookup = state.lookup.clone();
+    tokio::task::spawn_blocking(move || lookup.lookup(&callsign, online))
         .await
         .map_err(|e| e.to_string())
 }
@@ -465,6 +480,7 @@ pub fn run() {
                 cache_dir: cache_dir.clone(),
                 log_dir: log_dir.clone(),
                 capture,
+                lookup: Arc::new(dstar_engine::lookup::Lookup::new()),
             });
 
             // Keep the log folder trimmed while the app runs for days.
@@ -530,6 +546,7 @@ pub fn run() {
             replay_last,
             set_echo,
             set_radio_to,
+            lookup_call,
         ])
         .build(tauri::generate_context!());
     let app = match app {
