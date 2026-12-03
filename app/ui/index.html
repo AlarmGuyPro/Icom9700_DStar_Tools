@@ -5,8 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>IC-9700 D-STAR</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="layout.css">
+  <script>
+    // Apply the saved theme before the page paints, to avoid a flash.
+    try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { /* ignore */ }
+  </script>
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
+  <!-- Spoken announcements for screen readers: who is talking, status changes. -->
+  <div class="sr-only" id="announce" aria-live="polite" aria-atomic="true"></div>
+  <div class="sr-only" id="announce-urgent" aria-live="assertive" aria-atomic="true"></div>
+  <div class="zoom-toast" id="zoom-toast" aria-hidden="true" hidden></div>
   <header class="top">
     <div class="brand">
       <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
@@ -14,80 +24,94 @@
         <path d="M9.5 12.5a9 9 0 0 1 13 0M5.8 8.8a14.2 14.2 0 0 1 20.4 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
         <path d="M16 22v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
       </svg>
-      <span>IC-9700 <b>D-STAR</b></span>
+      <h1 class="brand-name">IC-9700 <b>D-STAR</b></h1>
     </div>
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="listen">Listen</button>
-      <button class="tab" data-tab="setup">Setup</button>
-      <button class="tab" data-tab="status">Status</button>
-      <button class="tab" data-tab="debug">Debug</button>
+    <nav class="tabs" role="tablist" aria-label="Pages">
+      <button class="tab active" role="tab" id="tabbtn-listen" aria-controls="tab-listen" aria-selected="true" data-tab="listen">Listen</button>
+      <button class="tab" role="tab" id="tabbtn-setup" aria-controls="tab-setup" aria-selected="false" tabindex="-1" data-tab="setup">Setup</button>
+      <button class="tab" role="tab" id="tabbtn-status" aria-controls="tab-status" aria-selected="false" tabindex="-1" data-tab="status">Status</button>
+      <button class="tab" role="tab" id="tabbtn-debug" aria-controls="tab-debug" aria-selected="false" tabindex="-1" data-tab="debug">Debug</button>
     </nav>
+    <div class="view-tools">
+      <div class="theme" role="radiogroup" aria-label="Theme">
+        <button role="radio" data-theme-set="light" aria-checked="false" title="Light theme" aria-label="Light theme"><span aria-hidden="true">☀</span></button>
+        <button role="radio" data-theme-set="system" aria-checked="true" title="Follow the system" aria-label="System theme"><span aria-hidden="true" class="auto">Auto</span></button>
+        <button role="radio" data-theme-set="dark" aria-checked="false" title="Dark theme" aria-label="Dark theme"><span aria-hidden="true">☾</span></button>
+      </div>
+      <div class="zoom" role="group" aria-label="Text size">
+        <button id="zoom-out" title="Smaller (Ctrl −)" aria-label="Smaller text">A−</button>
+        <button id="zoom-reset" title="Reset size (Ctrl 0)" aria-label="Reset text size"><span id="zoom-pct">100%</span></button>
+        <button id="zoom-in" title="Larger (Ctrl +)" aria-label="Larger text">A+</button>
+      </div>
+    </div>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <!-- LISTEN -->
-    <section id="tab-listen" class="page active">
+    <section id="tab-listen" class="page active" role="tabpanel" aria-labelledby="tabbtn-listen">
+      <h2 class="sr-only">Listen</h2>
 
       <!-- Station strip: connect plus the short status -->
-      <div class="card strip">
-        <div class="chips">
-          <div class="chip" id="chip-radio"><span class="dot"></span><div><div class="k">Radio</div><div class="v">Not connected</div></div></div>
-          <div class="chip" id="chip-term"><span class="dot"></span><div><div class="k">Terminal Mode</div><div class="v">Unknown</div></div></div>
-          <div class="chip" id="chip-refl"><span class="dot"></span><div><div class="k">Reflector</div><div class="v">Not linked</div></div></div>
-          <div class="chip" id="chip-audio"><span class="dot"></span><div><div class="k">Audio to radio</div><div class="v">—</div></div></div>
-        </div>
+      <section class="card strip" aria-label="Station status">
+        <ul class="chips" aria-label="Status">
+          <li class="chip" id="chip-radio"><span class="dot" aria-hidden="true"></span><div><div class="k">Radio</div><div class="v">Not connected</div></div></li>
+          <li class="chip" id="chip-term"><span class="dot" aria-hidden="true"></span><div><div class="k">Terminal Mode</div><div class="v">Unknown</div></div></li>
+          <li class="chip" id="chip-refl"><span class="dot" aria-hidden="true"></span><div><div class="k">Reflector</div><div class="v">Not linked</div></div></li>
+          <li class="chip" id="chip-audio"><span class="dot" aria-hidden="true"></span><div><div class="k">Audio to radio</div><div class="v">—</div></div></li>
+        </ul>
         <div class="strip-actions">
           <button id="btn-connect-main" class="primary big-btn">Connect to radio</button>
-          <button id="btn-details" class="ghost" aria-expanded="false">Details <span class="chev">▾</span></button>
+          <button id="btn-details" class="ghost" aria-expanded="false" aria-controls="details">Details <span class="chev" aria-hidden="true">▾</span></button>
         </div>
-        <div class="msg" id="connect-msg"></div>
+        <div class="msg" id="connect-msg" role="status"></div>
         <div class="details" id="details" hidden>
           <div class="grid2">
-            <table class="plain"><tbody class="status-radio"></tbody></table>
-            <table class="plain"><tbody class="status-link"></tbody></table>
+            <table class="plain"><caption class="sr-only">App and radio</caption><tbody class="status-radio"></tbody></table>
+            <table class="plain"><caption class="sr-only">Gateway and reflector</caption><tbody class="status-link"></tbody></table>
           </div>
         </div>
-      </div>
+      </section>
 
       <!-- Terminal Mode instructions, shown until the radio is in it -->
-      <div class="card callout info" id="to-callout" hidden>
-        <div class="callout-icon">i</div>
+      <div class="card callout info" id="to-callout" role="region" aria-labelledby="to-title" hidden>
+        <div class="callout-icon" aria-hidden="true">i</div>
         <div class="callout-body">
-          <h3>Your radio's TO is set to <span id="to-value"></span></h3>
+          <h3 id="to-title">Your radio's TO is set to <span id="to-value"></span></h3>
           <p class="muted">That's the radio's own setting, not the app's link. The app decides which reflector you're on (see Reflector above). To talk on the reflector, TO must be <b>CQCQCQ</b>; listening works either way.</p>
           <div class="row"><button class="primary" id="btn-set-to">Set TO to CQCQCQ</button><span class="small muted">or on the radio, choose TO › CQCQCQ.</span></div>
-          <div class="msg" id="to-msg"></div>
+          <div class="msg" id="to-msg" role="status"></div>
         </div>
       </div>
 
-      <div class="card callout" id="term-callout" hidden>
-        <div class="callout-icon">!</div>
+      <div class="card callout" id="term-callout" role="region" aria-labelledby="term-title" hidden>
+        <div class="callout-icon" aria-hidden="true">!</div>
         <div class="callout-body">
           <h3 id="term-title">Now put the radio in Terminal Mode</h3>
           <p class="muted" id="term-why">The app can't switch this for you: Icom has no network command for it. It takes a few seconds on the radio's touch screen.</p>
-          <ol class="keys">
-            <li><span class="key">MENU</span></li>
+          <ol class="keys" aria-label="Steps on the radio">
+            <li>press <span class="key">MENU</span></li>
             <li>go to <b>page 2</b> of the menu</li>
-            <li><span class="key">DV GW</span></li>
-            <li><span class="key wide">&lt;&lt;Terminal Mode&gt;&gt;</span></li>
+            <li>touch <span class="key">DV GW</span></li>
+            <li>touch <span class="key wide">&lt;&lt;Terminal Mode&gt;&gt;</span></li>
           </ol>
           <p class="small">When it's on, the radio's screen shows <b>Terminal Mode (Int)</b> under FROM. The first time, also check the gateway settings in <a href="#" data-goto="setup">Setup, step 4</a>.</p>
           <p class="small muted" id="term-detect"></p>
         </div>
-        <button class="ghost small-btn" id="term-dismiss" title="Hide until next connect">I've done it</button>
+        <button class="ghost small-btn" id="term-dismiss" title="Hide until next connect" aria-label="I've done it, hide these instructions">I've done it</button>
       </div>
 
       <div class="grid">
         <div class="col">
-          <div class="card now" id="now">
-            <div class="onair"><span class="pulse"></span><span id="now-label">Nobody has talked yet</span></div>
+          <section class="card now" id="now" aria-label="Who is talking">
+            <div class="onair"><span class="pulse" aria-hidden="true"></span><span id="now-label">Nobody has talked yet</span></div>
             <a href="#" class="call" id="now-call" title="Look up on QRZ">—</a>
             <div class="suffix" id="now-suffix"></div>
+            <div class="where" id="now-where"></div>
             <div class="text" id="now-text"></div>
             <div class="meta" id="now-meta"></div>
-          </div>
+          </section>
 
-          <div class="card">
+          <section class="card" aria-label="Reflector link">
             <label class="favpick">
               <span class="label">Favourites</span>
               <select id="fav-pick"></select>
@@ -95,43 +119,44 @@
             <div class="linkbar">
               <div class="current">
                 <div class="label">Reflector</div>
-                <div class="big"><span id="sel-name">Choose one</span> <button class="star-btn" id="sel-star" title="Add to favourites">☆</button></div>
-                <div class="muted small" id="sel-detail"></div>
+                <div class="big"><span id="sel-name">Choose one</span> <button class="star-btn" id="sel-star" title="Add to favourites" aria-label="Add to favourites" aria-pressed="false">☆</button></div>
+                <div class="muted small" id="sel-detail" aria-live="polite"></div>
               </div>
               <label class="module">Module
                 <select id="sel-module"></select>
               </label>
               <button id="btn-link" class="primary">Link</button>
             </div>
-            <div class="msg" id="link-msg"></div>
-          </div>
+            <div class="msg" id="link-msg" role="status"></div>
+          </section>
 
-          <div class="card test">
-            <h3>Test the audio</h3>
+          <section class="card test" aria-labelledby="test-h">
+            <h3 id="test-h">Test the audio</h3>
             <div class="test-row">
               <div>
-                <b>Play last again</b>
+                <b id="replay-h">Play last again</b>
                 <div class="muted small" id="replay-info">Plays the last transmission heard to the radio, so you can check the audio any time.</div>
               </div>
-              <button id="btn-replay">▶ Play</button>
+              <button id="btn-replay" aria-describedby="replay-info"><span aria-hidden="true">▶ </span>Play</button>
             </div>
             <div class="test-row">
               <div>
-                <b>Echo test</b>
+                <b id="echo-h">Echo test</b>
                 <div class="muted small" id="echo-info">Like a parrot: key up, talk, let go, and the app plays you back through the radio. Nothing is sent to the reflector.</div>
               </div>
-              <label class="switch"><input type="checkbox" id="echo"><span></span></label>
+              <label class="switch"><input type="checkbox" role="switch" id="echo" aria-labelledby="echo-h" aria-describedby="echo-info"><span aria-hidden="true"></span></label>
             </div>
-            <div class="msg" id="test-msg"></div>
-          </div>
+            <div class="msg" id="test-msg" role="status"></div>
+          </section>
 
-          <div class="card">
-            <h3>Recently heard</h3>
+          <section class="card" aria-labelledby="heard-h">
+            <h3 id="heard-h">Recently heard</h3>
             <table class="heard">
-              <thead><tr><th>Time</th><th>Callsign</th><th>Message</th><th>Length</th><th>Loss</th></tr></thead>
-              <tbody id="heard-body"><tr><td colspan="5" class="muted">Nothing yet.</td></tr></tbody>
+              <caption class="sr-only">Recently heard transmissions, newest first</caption>
+              <thead><tr><th>Time</th><th>Callsign</th><th>Where</th><th>Message</th><th>Length</th><th>Loss</th></tr></thead>
+              <tbody id="heard-body"><tr><td colspan="6" class="muted">Nothing yet.</td></tr></tbody>
             </table>
-          </div>
+          </section>
         </div>
 
         <div class="col">
@@ -155,7 +180,8 @@
     </section>
 
     <!-- SETUP -->
-    <section id="tab-setup" class="page">
+    <section id="tab-setup" class="page" role="tabpanel" aria-labelledby="tabbtn-setup">
+      <h2 class="sr-only">Setup</h2>
       <div class="card welcome" id="welcome" hidden>
         <h3>Welcome</h3>
         <p>Fill in your radio's address, its network login and your callsign, then follow the steps on the right. Once the radio connects, the app opens on the Listen page from then on.</p>
@@ -166,7 +192,7 @@
             <h3>Your radio and callsign</h3>
             <form id="settings-form" class="form">
               <label>Radio IP address <input name="radio_ip" placeholder="192.168.1.50" required></label>
-              <div class="msg warn" id="subnet-msg"></div>
+              <div class="msg warn" id="subnet-msg" role="status"></div>
               <label>Network user name <input name="radio_user" placeholder="as set on the radio"></label>
               <label>Network password <input name="password" type="password" placeholder="leave blank to keep the saved one"></label>
               <label class="check"><input type="checkbox" name="remember_password"> Remember the password (kept in this computer's keychain)</label>
@@ -177,20 +203,21 @@
                 <label>Module you appear as on XRF/XLX <input name="local_module" maxlength="1"></label>
                 <label class="check"><input type="checkbox" name="set_dv"> Switch the radio to DV when connecting (and back when closing)</label>
                 <label class="check"><input type="checkbox" name="auto_connect"> Connect to the radio when the app starts</label>
+                <label class="check"><input type="checkbox" name="lookup_online"> Look up where stations are (city, state) in public callsign databases (RadioID.net, HamDB). The country always comes from the callsign.</label>
                 <label>Download new reflector lists every <input name="list_refresh_days" type="number" min="0" max="90" class="narrow"> days (0 = only by hand)</label>
               </details>
               <div class="row">
                 <button type="submit" class="primary">Save</button>
                 <button type="button" id="btn-connect">Connect to radio</button>
               </div>
-              <div class="msg" id="settings-msg"></div>
+              <div class="msg" id="settings-msg" role="status"></div>
             </form>
           </div>
 
           <div class="card">
             <h3>Reflector lists</h3>
             <p class="muted small">Addresses are merged from every list below and each one is tried until a reflector answers.</p>
-            <table class="plain"><tbody id="sources"></tbody></table>
+            <table class="plain"><caption class="sr-only">Reflector list sources</caption><tbody id="sources"></tbody></table>
             <div class="row"><button id="btn-refresh">Download lists now</button></div>
             <p class="muted small">To add an address by hand, put a line such as <code>XRF030 xrf030.example.org</code> in <code id="extra-file"></code>.</p>
           </div>
@@ -207,39 +234,42 @@
     </section>
 
     <!-- STATUS -->
-    <section id="tab-status" class="page">
+    <section id="tab-status" class="page" role="tabpanel" aria-labelledby="tabbtn-status">
+      <h2 class="sr-only">Status</h2>
       <div class="grid">
-        <div class="card col"><h3>App and radio</h3><table class="plain"><tbody class="status-radio"></tbody></table></div>
-        <div class="card col"><h3>Gateway and reflector</h3><table class="plain"><tbody class="status-link"></tbody></table></div>
+        <section class="card col" aria-labelledby="st-radio-h"><h3 id="st-radio-h">App and radio</h3><table class="plain" aria-labelledby="st-radio-h"><tbody class="status-radio"></tbody></table></section>
+        <section class="card col" aria-labelledby="st-link-h"><h3 id="st-link-h">Gateway and reflector</h3><table class="plain" aria-labelledby="st-link-h"><tbody class="status-link"></tbody></table></section>
       </div>
       <div class="card">
-        <h3>Read from the radio</h3>
-        <p class="muted small">Read over the network when the app connects. The app only reads these; it does not change them.</p>
-        <table class="plain"><tbody id="radio-settings"></tbody></table>
+        <h3 id="st-read-h">Read from the radio</h3>
+        <p class="muted small">Read over the network when the app connects. The app changes none of these, except the TO call sign when you press "Set TO to CQCQCQ" on the Listen page.</p>
+        <table class="plain" aria-labelledby="st-read-h"><tbody id="radio-settings"></tbody></table>
       </div>
     </section>
 
     <!-- DEBUG -->
-    <section id="tab-debug" class="page">
+    <section id="tab-debug" class="page" role="tabpanel" aria-labelledby="tabbtn-debug">
+      <h2 class="sr-only">Debug</h2>
       <div class="card diag">
         <div>
           <h3>Diagnostics</h3>
           <p class="muted small">Puts the logs, the recording of recent network traffic, your settings (no password) and the current status into one zip in your Downloads folder, ready to send. Logs are trimmed automatically: anything older than 14 days goes, and the log folder is kept under 200 MB.</p>
         </div>
         <button id="btn-diag" class="primary">Download diagnostics</button>
-        <div class="msg" id="diag-msg"></div>
+        <div class="msg" id="diag-msg" role="status"></div>
       </div>
       <div class="card">
         <h3>Stream health</h3>
         <p class="muted small">Lost frames and jitter for each transmission heard. Under 2% loss sounds clean.</p>
         <table class="heard">
+          <caption class="sr-only">Stream health per transmission</caption>
           <thead><tr><th>Time</th><th>From</th><th>Callsign</th><th>Frames</th><th>Lost</th><th>Jitter</th></tr></thead>
           <tbody id="health-body"></tbody>
         </table>
       </div>
       <div class="card">
         <h3>Playout to the radio</h3>
-        <table class="plain"><tbody id="playout"></tbody></table>
+        <table class="plain"><caption class="sr-only">Playout to the radio</caption><tbody id="playout"></tbody></table>
       </div>
       <div class="card">
         <div class="row between">
@@ -247,15 +277,15 @@
           <button id="btn-logs">Open log folder</button>
         </div>
         <p class="muted small"><span id="log-dir"></span></p>
-        <pre class="log" id="log"></pre>
+        <pre class="log" id="log" tabindex="0" aria-label="Recent log lines"></pre>
       </div>
     </section>
   </main>
 
   <div class="modal" id="close-modal" hidden>
-    <div class="dialog">
-      <h3>Before you close</h3>
-      <p>The app will now unlink the reflector, put the radio's mode back to how it was, and log out of the radio.</p>
+    <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-h" aria-describedby="close-d">
+      <h3 id="close-h">Before you close</h3>
+      <p id="close-d">The app will now unlink the reflector, put the radio's mode back to how it was, and log out of the radio.</p>
       <p><strong>One step is yours:</strong> the radio stays in Terminal Mode until you take it out. On the radio, press <span class="key">MENU</span>, open <span class="key">DV GW</span> (page 2), and choose the option that returns it to normal operation. Until then the radio's own D-STAR features (DR mode, repeaters) won't work.</p>
       <div class="row end">
         <button id="close-cancel">Keep running</button>

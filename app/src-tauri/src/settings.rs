@@ -37,6 +37,9 @@ pub struct Settings {
     /// The radio's mode from before the app switched it to DV, kept until
     /// it has been put back (so a crash can be put right next time).
     pub restore_mode: Option<RadioMode>,
+    /// Look up where heard stations are (city, state) in public callsign
+    /// databases. The country always comes from the callsign, offline.
+    pub lookup_online: bool,
 }
 
 impl Default for Settings {
@@ -55,6 +58,7 @@ impl Default for Settings {
             last_reflector: None,
             favourites: vec![],
             restore_mode: None,
+            lookup_online: true,
         }
     }
 }

@@ -21,24 +21,111 @@ let pcIp = null;
 let directory = { reflectors: [], sources: [] };
 let selected = null; // { name, module }
 
-// ---------- tabs ----------
-function showTab(name) {
-  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
-  document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
-  if (name === "debug") refreshLog();
-  window.scrollTo(0, 0);
-}
-document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-document.addEventListener("click", (e) => {
-  const a = e.target.closest("[data-goto]");
-  if (a) { e.preventDefault(); showTab(a.dataset.goto); }
-});
-
 // Per-viewer conveniences only; the app works without them.
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
+
+// ---------- tabs ----------
+function showTab(name, focus) {
+  document.querySelectorAll(".tab").forEach((x) => {
+    const on = x.dataset.tab === name;
+    x.classList.toggle("active", on);
+    x.setAttribute("aria-selected", String(on));
+    x.tabIndex = on ? 0 : -1;
+    if (on && focus) x.focus();
+  });
+  document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+  if (name === "debug") refreshLog();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+// Arrow keys move between tabs, as screen reader users expect.
+$("tabbtn-listen").parentElement.addEventListener("keydown", (e) => {
+  const tabs = [...document.querySelectorAll(".tab")];
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  let j = null;
+  if (e.key === "ArrowRight") j = (i + 1) % tabs.length;
+  else if (e.key === "ArrowLeft") j = (i - 1 + tabs.length) % tabs.length;
+  else if (e.key === "Home") j = 0;
+  else if (e.key === "End") j = tabs.length - 1;
+  if (j == null) return;
+  e.preventDefault();
+  showTab(tabs[j].dataset.tab, true);
+});
+
+// ---------- screen reader announcements ----------
+let lastSaid = "";
+function announce(text, urgent) {
+  if (!text || text === lastSaid) return;
+  lastSaid = text;
+  const el = $(urgent ? "announce-urgent" : "announce");
+  el.textContent = "";
+  // A fresh text node after a tick makes screen readers read it again.
+  setTimeout(() => { el.textContent = text; }, 50);
+}
+
+// ---------- theme ----------
+function applyTheme(t) {
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  document.querySelectorAll("[data-theme-set]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.themeSet === (t || "system"))));
+}
+document.querySelectorAll("[data-theme-set]").forEach((b) => b.addEventListener("click", () => {
+  const t = b.dataset.themeSet;
+  store.set("theme", t);
+  applyTheme(t);
+}));
+
+// ---------- size: fits the window, plus Ctrl +/-/0 ----------
+// The layout is designed at DESIGN_WIDTH; narrower windows scale it down
+// (to a point) instead of adding scroll bars. The user's own zoom
+// multiplies that and is remembered.
+const DESIGN_WIDTH = 1100;
+let userZoom = parseFloat(store.get("zoom") || "1") || 1;
+let toastTimer = null;
+function applyZoom(show) {
+  const fit = Math.max(0.72, Math.min(1, window.innerWidth / DESIGN_WIDTH));
+  document.body.style.zoom = String(fit * userZoom);
+  $("zoom-pct").textContent = Math.round(userZoom * 100) + "%";
+  if (show) {
+    const t = $("zoom-toast");
+    t.textContent = "Text size " + Math.round(userZoom * 100) + "%";
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 900);
+    announce("Text size " + Math.round(userZoom * 100) + " percent");
+  }
+}
+function setZoom(z) {
+  userZoom = Math.round(Math.max(0.6, Math.min(2, z)) * 10) / 10;
+  store.set("zoom", String(userZoom));
+  applyZoom(true);
+}
+$("zoom-in").addEventListener("click", () => setZoom(userZoom + 0.1));
+$("zoom-out").addEventListener("click", () => setZoom(userZoom - 0.1));
+$("zoom-reset").addEventListener("click", () => setZoom(1));
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(userZoom + 0.1); }
+  else if (e.key === "-" || e.key === "_") { e.preventDefault(); setZoom(userZoom - 0.1); }
+  else if (e.key === "0") { e.preventDefault(); setZoom(1); }
+});
+document.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  setZoom(userZoom + (e.deltaY < 0 ? 0.1 : -0.1));
+}, { passive: false });
+window.addEventListener("resize", () => applyZoom(false));
+applyTheme(store.get("theme"));
+applyZoom(false);
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-goto]");
+  if (a) { e.preventDefault(); showTab(a.dataset.goto); }
+});
+
 
 // ---------- helpers ----------
 function fmtTime(ms) {
@@ -83,11 +170,28 @@ document.addEventListener("click", (e) => {
 });
 
 // ---------- now talking and heard ----------
+// The "now talking" tile starts empty each time you link a different
+// reflector; the Recently heard table keeps the history.
+let nowSince = 0;
+let nowLinkKey = null;
 function renderNow() {
-  const fromRefl = heard.filter((h) => h.source === "reflector" || h.source === "radio");
+  const fromRefl = heard.filter((h) => (h.source === "reflector" || h.source === "radio") && h.started_unix_ms >= nowSince);
   const cur = fromRefl.find((h) => h.active) || fromRefl[0];
   const card = $("now");
-  if (!cur) return;
+  if (!cur) {
+    const f = status?.reflector;
+    card.classList.remove("talking");
+    $("now-label").textContent = f?.name && f.state !== "unlinked" ? `Nobody has talked yet on ${f.name} ${f.module}` : "Nobody has talked yet";
+    const c = $("now-call");
+    c.textContent = "—";
+    c.dataset.qrz = "";
+    c.removeAttribute("aria-label");
+    $("now-suffix").textContent = "";
+    $("now-text").textContent = "";
+    $("now-meta").textContent = "";
+    $("now-where").textContent = "";
+    return;
+  }
   card.classList.toggle("talking", !!cur.active);
   $("now-label").textContent = cur.active
     ? (cur.source === "radio" ? "You are transmitting" : "Talking now")
@@ -95,11 +199,36 @@ function renderNow() {
   const c = $("now-call");
   c.textContent = cur.callsign || "unknown";
   c.dataset.qrz = cur.callsign || "";
+  c.setAttribute("aria-label", `${cur.callsign || "unknown"}: look up on QRZ`);
   $("now-suffix").textContent = cur.suffix ? "/" + cur.suffix : "";
-  $("now-text").textContent = cur.text || "";
+  $("now-text").textContent = cur.text ? `“${cur.text}”` : "";
+  showWhere(cur.callsign);
   const via = cur.rpt1 && cur.rpt1 !== cur.callsign ? "via " + cur.rpt1 : "";
   const len = cur.active ? fmtLen(Date.now() - cur.started_unix_ms) : fmtLen(cur.duration_ms);
   $("now-meta").textContent = [via, len, "click the callsign to look it up on QRZ"].filter(Boolean).join(" · ");
+}
+// Where a station is: "City, State, Country". Looked up once per callsign.
+const where = {};
+function whereText(i) {
+  return [i.city, i.state, i.country].filter(Boolean).join(", ");
+}
+function fetchWhere(c) {
+  if (!c || where[c]) return;
+  where[c] = "pending";
+  invoke("lookup_call", { callsign: c }).then((info) => {
+    where[c] = info;
+    if ($("now-call").dataset.qrz === c) $("now-where").textContent = whereText(info);
+    renderHeard();
+  }).catch(() => { delete where[c]; });
+}
+function showWhere(call) {
+  const c = String(call || "").trim();
+  $("now-where").textContent = whereFor(c);
+  fetchWhere(c);
+}
+function whereFor(call) {
+  const w = where[String(call || "").trim()];
+  return w && w !== "pending" ? whereText(w) : "";
 }
 function lossBadge(p) {
   const k = p < 2 ? "ok" : p < 6 ? "warn" : "bad";
@@ -112,10 +241,12 @@ function renderHeard() {
     .map((h) => `<tr class="${h.active ? "active" : ""}">
       <td>${esc(fmtTime(h.started_unix_ms))}</td>
       <td>${callLink(h.callsign)}${h.source === "radio" ? ' <span class="muted small">(you)</span>' : ""}</td>
+      <td>${esc(whereFor(h.callsign))}</td>
       <td>${esc(h.text || "")}</td>
       <td>${h.active ? "talking" : esc(fmtLen(h.duration_ms))}</td>
       <td>${h.active ? "" : lossBadge(h.loss_percent)}</td></tr>`);
-  $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="5" class="muted">Nothing yet.</td></tr>';
+  $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="6" class="muted">Nothing yet.</td></tr>';
+  heard.slice(0, 40).forEach((h) => fetchWhere(String(h.callsign || "").trim()));
   $("health-body").innerHTML = heard
     .filter((h) => !h.active)
     .slice(0, 60)
@@ -130,11 +261,17 @@ setInterval(() => { renderNow(); renderChips(); }, 1000);
 function row(k, v) {
   return `<tr><td>${esc(k)}</td><td>${esc(v ?? "—")}</td></tr>`;
 }
+const chipSaid = {};
 function chip(id, kind, value) {
   const el = $(id);
   el.className = "chip" + (kind ? " " + kind : "");
   el.querySelector(".v").textContent = value;
-  el.title = value;
+  const key = el.querySelector(".k").textContent;
+  el.title = `${key}: ${value}`;
+  // Speak changes of state, not the ticking timers inside the value.
+  const said = `${key}: ${value.replace(/ · \d.*$/, "").replace(/ \(\d.*\)$/, "")}`;
+  if (chipSaid[id] !== undefined && chipSaid[id] !== said && id !== "chip-audio") announce(said);
+  chipSaid[id] = said;
 }
 function termText(t) {
   return t === true ? "on" : t === false ? "off (the radio still reports a frequency)" : "not known yet";
@@ -181,6 +318,9 @@ function renderChips() {
   // Terminal Mode: the app can't switch it, so ask for it clearly.
   const box = $("term-callout");
   const showTerm = busy && t !== true && !(termDismissed && t !== false);
+  if (showTerm && box.hidden && radioOn) {
+    announce("Put the radio in Terminal Mode: press MENU, go to page 2, touch DV GW, then touch Terminal Mode.");
+  }
   box.hidden = !showTerm;
   box.classList.toggle("bad", t === false);
   $("term-title").textContent = t === false ? "The radio is not in Terminal Mode yet" : "Now put the radio in Terminal Mode";
@@ -193,6 +333,13 @@ function renderChips() {
 function renderStatus() {
   if (!status) return;
   const r = status.radio, g = status.gateway, f = status.reflector;
+  // Linking a different reflector clears the now-talking tile.
+  const linkKey = f.name && (f.state === "linking" || f.state === "linked") ? `${f.name} ${f.module}` : null;
+  if (linkKey && nowLinkKey !== null && linkKey !== nowLinkKey) {
+    nowSince = Date.now();
+    renderNow();
+  }
+  if (linkKey) nowLinkKey = linkKey;
   renderChips();
   renderTest();
   renderTo();
@@ -369,6 +516,8 @@ function renderFavPick() {
   star.textContent = on ? "★" : "☆";
   star.classList.toggle("on", on);
   star.title = on ? "Remove from favourites" : "Add to favourites";
+  star.setAttribute("aria-label", (on ? "Remove " : "Add ") + cur + (on ? " from favourites" : " to favourites"));
+  star.setAttribute("aria-pressed", String(on));
   star.hidden = !selected;
 }
 $("fav-pick").addEventListener("change", (e) => {
@@ -392,6 +541,7 @@ function renderTest() {
   const btn = $("btn-replay");
   btn.disabled = !t.replay_from || t.playing;
   btn.textContent = t.playing ? "Playing…" : "▶ Play";
+  btn.setAttribute("aria-label", t.playing ? "Playing" : "Play last again");
   btn.classList.toggle("playing", t.playing);
   $("replay-info").textContent = t.replay_from
     ? `Plays ${t.replay_from}'s last transmission (${t.replay_seconds.toFixed(0)} s) to the radio again, so you can check the audio any time.`
@@ -426,6 +576,7 @@ function fillForm() {
   form.set_dv.checked = s.set_dv;
   form.auto_connect.checked = s.auto_connect;
   form.list_refresh_days.value = s.list_refresh_days;
+  form.lookup_online.checked = s.lookup_online;
 }
 function readForm() {
   return {
@@ -439,6 +590,7 @@ function readForm() {
     set_dv: form.set_dv.checked,
     auto_connect: form.auto_connect.checked,
     list_refresh_days: parseInt(form.list_refresh_days.value || "0", 10),
+    lookup_online: form.lookup_online.checked,
   };
 }
 async function saveForm() {
@@ -620,11 +772,30 @@ setInterval(() => { if ($("tab-debug").classList.contains("active")) refreshLog(
 
 // ---------- closing ----------
 const win = T.window.getCurrentWindow();
+let focusBeforeModal = null;
+function openModal() {
+  focusBeforeModal = document.activeElement;
+  $("close-modal").hidden = false;
+  $("close-cancel").focus();
+}
+function closeModal() {
+  $("close-modal").hidden = true;
+  if (focusBeforeModal) focusBeforeModal.focus();
+}
 win.onCloseRequested((e) => {
   e.preventDefault();
-  $("close-modal").hidden = false;
+  openModal();
 });
-$("close-cancel").addEventListener("click", () => { $("close-modal").hidden = true; });
+$("close-cancel").addEventListener("click", closeModal);
+$("close-modal").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); closeModal(); return; }
+  if (e.key !== "Tab") return;
+  // Keep focus inside the dialog.
+  const f = [$("close-cancel"), $("close-ok")];
+  const i = f.indexOf(document.activeElement);
+  e.preventDefault();
+  f[(i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
+});
 $("close-ok").addEventListener("click", async (e) => {
   e.target.disabled = true;
   e.target.textContent = "Closing…";
@@ -659,6 +830,12 @@ let appVersion = "";
   await listen("status", (e) => { status = e.payload; renderStatus(); });
   await listen("heard", (e) => {
     const h = e.payload;
+    const before = heard.find((x) => x.source === h.source && x.stream_id === h.stream_id);
+    if (h.source === "reflector" && h.active && !before) {
+      announce(`${h.callsign || "Someone"} is talking`);
+    } else if (h.source === "reflector" && h.text && (!before || before.text !== h.text)) {
+      announce(`${h.callsign}: ${h.text}`);
+    }
     heard = [h, ...heard.filter((x) => !(x.source === h.source && x.stream_id === h.stream_id))].slice(0, 100);
     renderHeard();
   });
