@@ -407,10 +407,10 @@ function fillModules(sel) {
   s.innerHTML = modulesFor().map((m) => `<option ${m === sel ? "selected" : ""}>${m}</option>`).join("");
 }
 function choose(name, module) {
-  selected = { name, module: module || $("sel-module").value || "C" };
+  selected = { name, module: module || "C" };
   $("sel-name").textContent = name;
   fillModules(selected.module);
-  $("sel-detail").textContent = "Press Link to listen.";
+  $("sel-detail").textContent = "Linking…";
   setMsg("link-msg", "");
   renderPicker();
   if (typeof renderFavPick === "function" && settings) renderFavPick();
@@ -422,7 +422,7 @@ function pickItem(name, module, desc, country) {
   const sel = selected && selected.name === name && (!module || selected.module === module);
   const tag = name.startsWith("REF") ? '<span class="tag ref" aria-hidden="true">REF</span>' : '<span class="tag xrf" aria-hidden="true">' + esc(name.slice(0, 3)) + "</span>";
   const where = country === undefined ? "" : (country || "Unknown");
-  const label = `${name}${module ? " " + module : ""}${where ? ", " + where : ""}${desc ? ", " + desc : ""}${sel ? ", selected" : ""}. Choose`;
+  const label = `${name}${module ? " " + module : ""}${where ? ", " + where : ""}${desc ? ", " + desc : ""}${sel ? ", selected" : ""}. Link`;
   const favLabel = `${fav ? "Remove" : "Add"} ${name} ${module} ${fav ? "from" : "to"} favourites`;
   return `<li class="${sel ? "sel" : ""}" data-name="${esc(name)}" data-module="${esc(module || "")}">
     <button type="button" class="pick" aria-label="${esc(label)}" ${sel ? 'aria-current="true"' : ""}>${tag}<span class="name">${esc(name)}${module ? " " + esc(module) : ""}</span>
@@ -474,23 +474,47 @@ document.querySelectorAll(".picks").forEach((ul) => ul.addEventListener("click",
   if (li) {
     const listId = ul.id, idx = [...ul.querySelectorAll("li[data-name]")].indexOf(li);
     choose(li.dataset.name, li.dataset.module || undefined);
+    linkSelected();
     // The list was redrawn; put keyboard focus back where it was.
     document.querySelectorAll(`#${listId} li[data-name]`)[idx]?.querySelector(".pick")?.focus();
   }
 }));
-$("sel-module").addEventListener("change", () => { if (selected) selected.module = $("sel-module").value; renderFavPick(); renderRefInfo(); });
+function isLinked() {
+  const f = status?.reflector;
+  return !!f && (f.state === "linked" || f.state === "linking");
+}
+// Picking a reflector links it straight away. The service drops the
+// current link first, so this is one step: unlink the old, link the new.
+let linkTimer = null;
+function linkSelected(delay = 0) {
+  clearTimeout(linkTimer);
+  if (!selected) return;
+  linkTimer = setTimeout(async () => {
+    const f = status?.reflector;
+    const module = $("sel-module").value || selected.module;
+    if (isLinked() && f.name === selected.name && f.module === module) return;
+    setMsg("link-msg", "");
+    if (status?.radio?.state !== "connected") {
+      setMsg("link-msg", "Not connected to the radio yet: you'll see who is talking here, but no audio reaches the radio until you press Connect above.");
+    }
+    await call("link", { name: selected.name, module }, "link-msg");
+  }, delay);
+}
+$("sel-module").addEventListener("change", () => {
+  if (selected) selected.module = $("sel-module").value;
+  renderFavPick(); renderRefInfo();
+  // Changing the module while linked moves the link to the new module.
+  if (isLinked()) linkSelected(600);
+});
 $("btn-link").addEventListener("click", async () => {
   setMsg("link-msg", "");
-  const f = status?.reflector;
-  if (f && (f.state === "linked" || f.state === "linking")) {
+  clearTimeout(linkTimer);
+  if (isLinked()) {
     await call("unlink", {}, "link-msg");
     return;
   }
   if (!selected) { setMsg("link-msg", "Choose a reflector first.", "bad"); return; }
-  if (status?.radio?.state !== "connected") {
-    setMsg("link-msg", "Not connected to the radio yet: you'll see who is talking here, but no audio reaches the radio until you press Connect above.");
-  }
-  await call("link", { name: selected.name, module: $("sel-module").value }, "link-msg");
+  linkSelected();
 });
 
 // ---------- radio TO field ----------
@@ -533,6 +557,9 @@ $("fav-pick").addEventListener("change", (e) => {
   if (!e.target.value) return;
   const [n, m] = e.target.value.split(" ");
   choose(n, m);
+  // Arrow keys on a closed list fire a change for every step: wait until
+  // the choice settles before linking.
+  linkSelected(600);
 });
 $("sel-star").addEventListener("click", async () => {
   if (!selected) return;
