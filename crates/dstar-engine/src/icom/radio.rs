@@ -260,6 +260,11 @@ impl Driver {
                 let mut redacted = p.clone();
                 redacted[0x40..0x60].fill(0);
                 self.capture.record(link, Dir::Tx, peer, &redacted);
+            } else if matches!(which, Which::Control) && p.len() == CONNINFO_SIZE {
+                // This one repeats the (scrambled) user name.
+                let mut redacted = p.clone();
+                redacted[0x60..0x70].fill(0);
+                self.capture.record(link, Dir::Tx, peer, &redacted);
             } else if !matches!(which, Which::Audio) {
                 self.capture.record(link, Dir::Tx, peer, &p);
             }
