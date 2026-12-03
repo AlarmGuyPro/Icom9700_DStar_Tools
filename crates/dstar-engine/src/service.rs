@@ -146,7 +146,21 @@ fn setting_reply(body: &[u8]) -> Option<(String, String)> {
                     ascii(&data[8..16]),
                     ascii(&data[16..24])
                 ),
+                [0x1F, 0x02] if data.first() == Some(&0xFF) => "(none)".to_string(),
                 [0x1F, 0x02] => ascii(data),
+                // IP addresses come back as four 2-byte BCD numbers.
+                [0x1A, 0x05, 0x01, 0x38 | 0x39 | 0x41] if data.len() == 8 => data
+                    .chunks(2)
+                    .map(|c| civ::bcd_be_to_u32(c).to_string())
+                    .collect::<Vec<_>>()
+                    .join("."),
+                [0x1A, 0x05, 0x01, 0x40] if data.len() == 1 => {
+                    format!("/{}", civ::bcd_be_to_u32(data))
+                }
+                [0x1A, 0x05, 0x01, 0x37 | 0x27] if data.len() == 1 => {
+                    if data[0] == 1 { "ON" } else { "OFF" }.to_string()
+                }
+                [0x1A, 0x05, 0x01, 0x41] if data.first() == Some(&0xFF) => "(blank)".to_string(),
                 _ if data.len() == 1 => format!("{:02X}", data[0]),
                 _ => crate::hexfmt(data),
             };

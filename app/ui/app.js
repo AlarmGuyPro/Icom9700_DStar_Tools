@@ -161,7 +161,13 @@ function renderChips() {
   if (radioOn && f.state === "linked") {
     if (talking) { ak = "ok"; av = "Playing"; }
     else if (last && last.loss_percent >= 6) { ak = "warn"; av = `Choppy last time (${last.loss_percent.toFixed(0)}% lost)`; }
-    else { ak = "ok"; av = "Ready"; }
+    else {
+      // Make a quiet reflector obvious, so silence isn't taken for a fault.
+      const linkedMs = (f.linked_since_unix || 0) * 1000;
+      const sinceLink = heard.some((h) => h.source === "reflector" && h.started_unix_ms >= linkedMs);
+      ak = "ok";
+      av = sinceLink ? "Ready" : `Ready · quiet so far (${fmtLen(Date.now() - linkedMs)})`;
+    }
   } else if (f.state === "linked") { ak = "warn"; av = "Radio not connected"; }
   chip("chip-audio", ak, av);
 
