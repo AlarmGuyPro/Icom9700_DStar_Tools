@@ -416,45 +416,69 @@ function choose(name, module) {
   if (typeof renderFavPick === "function" && settings) renderFavPick();
 }
 function favKey(name, module) { return `${name} ${module}`; }
-function pickItem(name, module, desc) {
+function pickItem(name, module, desc, country) {
   const key = favKey(name, module || "");
   const fav = module && (settings?.favourites || []).includes(key);
   const sel = selected && selected.name === name && (!module || selected.module === module);
-  const tag = name.startsWith("REF") ? '<span class="tag ref">REF</span>' : '<span class="tag xrf">' + esc(name.slice(0, 3)) + "</span>";
+  const tag = name.startsWith("REF") ? '<span class="tag ref" aria-hidden="true">REF</span>' : '<span class="tag xrf" aria-hidden="true">' + esc(name.slice(0, 3)) + "</span>";
+  const where = country === undefined ? "" : (country || "Unknown");
+  const label = `${name}${module ? " " + module : ""}${where ? ", " + where : ""}${desc ? ", " + desc : ""}${sel ? ", selected" : ""}. Choose`;
+  const favLabel = `${fav ? "Remove" : "Add"} ${name} ${module} ${fav ? "from" : "to"} favourites`;
   return `<li class="${sel ? "sel" : ""}" data-name="${esc(name)}" data-module="${esc(module || "")}">
-    ${tag}<span class="name">${esc(name)}${module ? " " + esc(module) : ""}</span>
-    <span class="desc">${esc(desc || "")}</span>
-    ${module ? `<button class="star ${fav ? "on" : ""}" data-fav="${esc(key)}" title="Favourite">${fav ? "★" : "☆"}</button>` : ""}
+    <button type="button" class="pick" aria-label="${esc(label)}" ${sel ? 'aria-current="true"' : ""}>${tag}<span class="name">${esc(name)}${module ? " " + esc(module) : ""}</span>
+    ${where ? `<span class="country ${country ? "" : "muted"}">${esc(where)}</span>` : ""}<span class="desc">${esc(desc || "")}</span></button>
+    ${module ? `<button type="button" class="star ${fav ? "on" : ""}" data-fav="${esc(key)}" title="Favourite" aria-label="${esc(favLabel)}" aria-pressed="${fav ? "true" : "false"}"><span aria-hidden="true">${fav ? "★" : "☆"}</span></button>` : ""}
   </li>`;
 }
+// The country has its own column in the full list; don't repeat it.
+function withoutCountry(desc, country) {
+  return country && desc.startsWith(country + " · ") ? desc.slice(country.length + 3) : (desc === country ? "" : desc);
+}
+function firstStops() {
+  const g = (directory.guide?.notes || []).filter((n) => n.first_stop && n.module);
+  return g.length ? g : FIRST_STOPS;
+}
 function renderPicker() {
-  $("first-stops").innerHTML = FIRST_STOPS.map((r) => pickItem(r.name, r.module, r.desc)).join("");
+  $("first-stops").innerHTML = firstStops().map((r) => pickItem(r.name, r.module, r.group ? `${r.group}: ${r.desc}` : r.desc)).join("");
+  renderNets();
+  renderRefInfo();
   const favs = settings?.favourites || [];
   $("favourites").innerHTML = favs.length
-    ? favs.map((f) => { const [n, m] = f.split(" "); return pickItem(n, m, ""); }).join("")
+    ? favs.map((f) => { const [n, m] = f.split(" "); return pickItem(n, m, shortInfo(n, m)); }).join("")
     : '<li class="muted small">Star a reflector to keep it here.</li>';
   const q = $("search").value.trim().toUpperCase();
-  const all = directory.reflectors.filter((r) => !q || r.name.includes(q));
-  $("all-count").textContent = `(${directory.reflectors.length})`;
+  const cf = $("country-filter").value;
+  const all = directory.reflectors.filter((r) =>
+    (!cf || (cf === "?" ? !r.country : r.country === cf)) &&
+    (!q || r.name.includes(q) || searchIndex.get(r.name)?.includes(q)));
+  $("all-count").textContent = all.length === directory.reflectors.length ? `(${all.length})` : `(${all.length} of ${directory.reflectors.length})`;
   $("all").innerHTML = all.slice(0, 300).map((r) =>
-    pickItem(r.name, "", r.protocol === "dplus" ? "DPlus" : "DExtra")).join("")
+    pickItem(r.name, "", withoutCountry(shortInfo(r.name), r.country) || (r.protocol === "dplus" ? "DPlus" : "DExtra"), r.country || "")).join("")
     + (all.length > 300 ? `<li class="muted small">${all.length - 300} more; type to narrow the list.</li>` : "");
 }
 $("search").addEventListener("input", renderPicker);
+$("country-filter").addEventListener("change", renderPicker);
 document.querySelectorAll(".picks").forEach((ul) => ul.addEventListener("click", async (e) => {
   const star = e.target.closest("[data-fav]");
   if (star) {
     e.stopPropagation();
     const on = !star.classList.contains("on");
     settings.favourites = await call("set_favourite", { entry: star.dataset.fav, on });
+    const listId = ul.id;
     renderPicker();
     renderFavPick();
+    document.querySelector(`#${listId} [data-fav="${CSS.escape(star.dataset.fav)}"]`)?.focus();
     return;
   }
   const li = e.target.closest("li[data-name]");
-  if (li) choose(li.dataset.name, li.dataset.module || undefined);
+  if (li) {
+    const listId = ul.id, idx = [...ul.querySelectorAll("li[data-name]")].indexOf(li);
+    choose(li.dataset.name, li.dataset.module || undefined);
+    // The list was redrawn; put keyboard focus back where it was.
+    document.querySelectorAll(`#${listId} li[data-name]`)[idx]?.querySelector(".pick")?.focus();
+  }
 }));
-$("sel-module").addEventListener("change", () => { if (selected) selected.module = $("sel-module").value; renderFavPick(); });
+$("sel-module").addEventListener("change", () => { if (selected) selected.module = $("sel-module").value; renderFavPick(); renderRefInfo(); });
 $("btn-link").addEventListener("click", async () => {
   setMsg("link-msg", "");
   const f = status?.reflector;
@@ -709,8 +733,27 @@ function renderSources() {
     `<tr><td>${esc(s.label)}</td><td>${s.entries ? `${s.entries} entries` : "not downloaded yet"}${s.updated_unix ? ", " + new Date(s.updated_unix * 1000).toLocaleDateString() : ""}${s.error ? `<br><span class="msg bad" title="${esc(s.error)}">Last download failed${s.entries ? "; using the saved copy" : ""}.</span>` : ""}</td></tr>`).join("");
   $("extra-file").textContent = directory.extra_file || "";
 }
+let searchIndex = new Map();
+function buildSearchIndex() {
+  searchIndex = new Map(directory.reflectors.map((r) => [r.name, searchText(r.name) + " " + (r.country || "UNKNOWN").toUpperCase()]));
+  // Country filter: every country seen, busiest first after "All".
+  const counts = new Map();
+  let unknown = 0;
+  for (const r of directory.reflectors) {
+    if (r.country) counts.set(r.country, (counts.get(r.country) || 0) + 1);
+    else unknown++;
+  }
+  const sel = $("country-filter");
+  const keep = sel.value;
+  sel.innerHTML = `<option value="">All countries</option>`
+    + [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([c, n]) => `<option value="${esc(c)}">${esc(c)} (${n})</option>`).join("")
+    + (unknown ? `<option value="?">Unknown (${unknown})</option>` : "");
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : "";
+}
 async function loadDirectory() {
   directory = await invoke("get_directory");
+  buildSearchIndex();
   renderSources();
   renderPicker();
 }
@@ -719,6 +762,7 @@ $("btn-refresh").addEventListener("click", async (e) => {
   e.target.textContent = "Downloading…";
   try {
     directory = await invoke("refresh_directory");
+    buildSearchIndex();
     renderSources();
     renderPicker();
   } finally {

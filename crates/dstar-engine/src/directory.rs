@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use crate::guide::Guide;
 use crate::hosts::{
     HostBook, BUNDLED_DEXTRA, BUNDLED_DPLUS, PISTAR_DEXTRA_URL, PISTAR_DPLUS_URL, PISTAR_XLX_URL,
 };
@@ -91,6 +92,9 @@ pub struct ReflectorEntry {
     pub name: String,
     pub protocol: Protocol,
     pub addresses: usize,
+    /// Best guess at where it is: the XLX directory, else a callsign or
+    /// country domain in one of its host names.
+    pub country: Option<String>,
 }
 
 pub struct Directory {
@@ -98,6 +102,8 @@ pub struct Directory {
     dplus: HostBook,
     dextra: HostBook,
     pub sources: Vec<SourceStatus>,
+    /// Descriptions, countries and nets for the picker.
+    pub guide: Guide,
 }
 
 fn now_unix() -> u64 {
@@ -125,6 +131,7 @@ impl Directory {
             dplus: HostBook::new(),
             dextra: HostBook::new(),
             sources: vec![],
+            guide: Guide::load(cache_dir),
         };
         d.rebuild(&[]);
         d
@@ -186,6 +193,18 @@ impl Directory {
             updated_unix: None,
             error: None,
         });
+        for (id, label, entries, path) in self.guide.cached_counts() {
+            sources.push(SourceStatus {
+                id: id.into(),
+                label: label.into(),
+                entries,
+                updated_unix: mtime_unix(&path),
+                error: errors
+                    .iter()
+                    .find(|(e, _)| *e == id)
+                    .map(|(_, e)| e.clone()),
+            });
+        }
         self.dplus = dplus;
         self.dextra = dextra;
         self.sources = sources;
@@ -236,6 +255,11 @@ impl Directory {
                 }
             }
         }
+        for (id, _, _, err) in self.guide.refresh(&agent) {
+            if let Some(e) = err {
+                errors.push((id, e));
+            }
+        }
         self.rebuild(&errors);
     }
 
@@ -256,14 +280,31 @@ impl Directory {
                         continue;
                     }
                 }
+                let hosts = book.candidates(name);
                 out.push(ReflectorEntry {
                     name: name.clone(),
                     protocol,
-                    addresses: book.candidates(name).len(),
+                    addresses: hosts.len(),
+                    country: self.country(name, &hosts),
                 });
             }
         }
         out
+    }
+
+    fn country(&self, name: &str, hosts: &[String]) -> Option<String> {
+        let num = name.get(3..).unwrap_or("");
+        if name.starts_with("XLX") || name.starts_with("XRF") {
+            if let Some(x) = self.guide.view.xlx.get(&format!("XLX{num}")) {
+                if !x.country.trim().is_empty() {
+                    return Some(x.country.trim().to_string());
+                }
+            }
+        }
+        hosts
+            .iter()
+            .find_map(|h| crate::guide::country_from_host(h))
+            .map(str::to_string)
     }
 
     /// Every host to try for a reflector, best first.

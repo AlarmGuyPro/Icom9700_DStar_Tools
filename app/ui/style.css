@@ -336,3 +336,18 @@ pre.log {
 .star-btn.on { color: var(--talk); }
 .callout.info { background: color-mix(in srgb, var(--accent) 10%, var(--card)); border-left-color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 .callout.info .callout-icon { background: var(--accent); }
+.ref-info { margin: 10px 0 4px; padding: 10px 12px; border-radius: 8px; background: var(--card-2); font-size: 13px; display: grid; gap: 3px; }
+.ref-info[hidden] { display: none; }
+#nets-more { margin: -6px 0 12px; padding: 2px 0; }
+.picks li .pick {
+  display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left;
+  background: none; border: 0; border-radius: 6px; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer;
+}
+.picks li .pick:hover { filter: none; }
+.picks li .pick:focus-visible, .picks .star:focus-visible, #nets-more:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.all-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.all-head h3 { margin-bottom: 0; }
+#country-filter { max-width: 55%; font-size: 12px; padding: 4px 6px; }
+.picks .country { font-size: 12px; min-width: 92px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
