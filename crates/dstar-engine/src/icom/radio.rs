@@ -22,7 +22,7 @@ const CIV_WATCHDOG: Duration = Duration::from_secs(2);
 const CIV_OPEN_RETRY: Duration = Duration::from_secs(2);
 const STATS_PERIOD: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RadioConfig {
     pub radio: SocketAddrV4,
     pub username: String,
@@ -33,6 +33,19 @@ pub struct RadioConfig {
     /// audio, but RS-BA1 and wfview always ask for it, so this is on by
     /// default in case the radio expects it.
     pub request_audio: bool,
+}
+
+impl std::fmt::Debug for RadioConfig {
+    /// Never prints the user name or the password.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RadioConfig")
+            .field("radio", &self.radio)
+            .field("username", &"<hidden>")
+            .field("password", &"<hidden>")
+            .field("client_name", &self.client_name)
+            .field("request_audio", &self.request_audio)
+            .finish()
+    }
 }
 
 /// What the radio reported about itself in the capabilities packet.
@@ -333,7 +346,7 @@ impl Driver {
                 }
             }
             Common::IAmReady => {
-                info!("radio ready, logging in as {}", self.cfg.username);
+                info!("radio ready, logging in");
                 let p = self.login_packet();
                 let p = self.control_core.track(p, now);
                 self.send(Which::Control, vec![p]).await;

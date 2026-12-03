@@ -47,11 +47,11 @@ pub struct RadioSettings {
 }
 
 impl std::fmt::Debug for RadioSettings {
-    /// Never prints the password.
+    /// Never prints the user name or the password.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RadioSettings")
             .field("ip", &self.ip)
-            .field("user", &self.user)
+            .field("user", &"<hidden>")
             .field("password", &"<hidden>")
             .field("callsign", &self.callsign)
             .field("set_dv", &self.set_dv)
@@ -993,8 +993,8 @@ fn blank_header() -> Header {
 fn log_command(c: &Command) {
     match c {
         Command::ConnectRadio(s) => info!(
-            "command: connect to the radio at {} as {:?}, callsign {:?}, set DV {}",
-            s.ip, s.user, s.callsign, s.set_dv
+            "command: connect to the radio at {}, callsign {:?}, set DV {}",
+            s.ip, s.callsign, s.set_dv
         ),
         Command::Link(r) => info!(
             "command: link {} {} as {} (module {}), {} known addresses",

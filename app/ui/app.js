@@ -633,6 +633,7 @@ function setupComplete() {
 async function loadSettings() {
   const v = await invoke("get_settings");
   settings = v.settings;
+  settings.radio_user = v.radio_user;
   pcIp = v.pc_ip;
   passwordSaved = v.password_saved;
   setMsg("subnet-msg", v.subnet_warning || "", "warn");

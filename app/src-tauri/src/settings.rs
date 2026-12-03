@@ -1,12 +1,14 @@
-//! Settings saved in the app's config folder, and the radio password,
-//! which goes in the system keychain (never in the settings file).
+//! Settings saved in the app's config folder, and the radio's network user
+//! name and password, which go in the system credential store (Windows
+//! Credential Manager, the macOS Keychain, or the Secret Service on Linux),
+//! never in the settings file.
 
 use std::path::Path;
 use std::sync::Mutex;
 
 use dstar_engine::service::RadioMode;
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{info, warn};
 
 pub const FILE: &str = "settings.json";
 const KEYRING_SERVICE: &str = "io.github.alarmguypro.ic9700dstar";
@@ -15,7 +17,9 @@ const KEYRING_SERVICE: &str = "io.github.alarmguypro.ic9700dstar";
 #[serde(default)]
 pub struct Settings {
     pub radio_ip: String,
-    /// The radio's network user name (Network User1 ID).
+    /// The radio's network user name (Network User1 ID). Kept in the
+    /// credential store: read from the file only to move an old one out.
+    #[serde(skip_serializing)]
     pub radio_user: String,
     /// Your callsign, used to link reflectors.
     pub callsign: String,
@@ -65,13 +69,39 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(dir: &Path) -> Settings {
-        match std::fs::read_to_string(dir.join(FILE)) {
+        let mut s: Settings = match std::fs::read_to_string(dir.join(FILE)) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
                 warn!("settings file unreadable, using defaults: {e}");
                 Settings::default()
             }),
             Err(_) => Settings::default(),
+        };
+        if s.radio_user.is_empty() {
+            s.radio_user = load_user().unwrap_or_default();
+        } else {
+            // An older version kept the user name in the settings file and
+            // the password under a key named after it. Move both into the
+            // credential store, then rewrite the file without the name.
+            match store_user(&s.radio_user) {
+                Ok(()) => {
+                    if let Some(old) = old_entry(&s.radio_user) {
+                        if let Ok(p) = old.get_password() {
+                            if store_password(&p).is_ok() {
+                                let _ = old.delete_credential();
+                            }
+                        }
+                    }
+                    match s.save(dir) {
+                        Ok(()) => {
+                            info!("moved the radio user name into the system credential store")
+                        }
+                        Err(e) => warn!("could not rewrite the settings file: {e}"),
+                    }
+                }
+                Err(e) => warn!("{e}"),
+            }
         }
+        s
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
@@ -99,32 +129,78 @@ pub fn set_session_password(p: String) {
     *SESSION_PASSWORD.lock().unwrap() = Some(p);
 }
 
-fn entry(user: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, &format!("radio:{user}")).ok()
+const USER_KEY: &str = "radio-user";
+const PASSWORD_KEY: &str = "radio-password";
+
+fn entry(key: &str) -> Option<keyring::Entry> {
+    keyring::Entry::new(KEYRING_SERVICE, key).ok()
 }
 
-pub fn store_password(user: &str, password: &str) -> Result<(), String> {
-    entry(user)
-        .ok_or("the system keychain is not available")?
-        .set_password(password)
-        .map_err(|e| format!("could not save the password in the system keychain: {e}"))
+/// Where older versions kept the password.
+fn old_entry(user: &str) -> Option<keyring::Entry> {
+    entry(&format!("radio:{user}"))
 }
 
-pub fn load_password(user: &str) -> Option<String> {
-    entry(user)?.get_password().ok()
+fn store(key: &str, what: &str, value: &str) -> Result<(), String> {
+    entry(key)
+        .ok_or("the system credential store is not available")?
+        .set_password(value)
+        .map_err(|e| format!("could not save the {what} in the system credential store: {e}"))
 }
 
-pub fn forget_password(user: &str) {
-    if let Some(e) = entry(user) {
+/// Saves the radio's user name, or removes it when blank.
+pub fn store_user(user: &str) -> Result<(), String> {
+    if user.is_empty() {
+        if let Some(e) = entry(USER_KEY) {
+            let _ = e.delete_credential();
+        }
+        return Ok(());
+    }
+    store(USER_KEY, "radio user name", user)
+}
+
+pub fn load_user() -> Option<String> {
+    entry(USER_KEY)?.get_password().ok()
+}
+
+pub fn store_password(password: &str) -> Result<(), String> {
+    store(PASSWORD_KEY, "password", password)
+}
+
+pub fn load_password() -> Option<String> {
+    entry(PASSWORD_KEY)?.get_password().ok()
+}
+
+pub fn forget_password() {
+    if let Some(e) = entry(PASSWORD_KEY) {
         let _ = e.delete_credential();
     }
 }
 
 /// This session's password if one was typed, else the saved one.
-pub fn password_for(user: &str) -> Option<String> {
+pub fn password_for() -> Option<String> {
     SESSION_PASSWORD
         .lock()
         .unwrap()
         .clone()
-        .or_else(|| load_password(user))
+        .or_else(load_password)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_name_is_never_written_to_the_file() {
+        let s = Settings {
+            radio_user: "secret-user".into(),
+            ..Settings::default()
+        };
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(!text.contains("secret-user"));
+        assert!(!text.contains("radio_user"));
+        // An old file that still has it can be read (to move it out).
+        let old: Settings = serde_json::from_str(r#"{"radio_user":"old"}"#).unwrap();
+        assert_eq!(old.radio_user, "old");
+    }
 }

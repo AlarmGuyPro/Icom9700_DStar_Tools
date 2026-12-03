@@ -80,6 +80,8 @@ fn get_snapshot(state: State<'_, AppState>) -> Snapshot {
 #[derive(Serialize)]
 struct SettingsView {
     settings: Settings,
+    /// Sent apart from the settings, which never serialise it.
+    radio_user: String,
     password_saved: bool,
     pc_ip: Option<String>,
     subnet_warning: Option<String>,
@@ -94,9 +96,10 @@ fn get_settings(state: State<'_, AppState>) -> SettingsView {
         .ok()
         .and_then(|ip| local_ipv4_toward(ip).ok())
         .map(|ip| ip.to_string());
-    let password_saved = s.remember_password && settings::load_password(&s.radio_user).is_some();
+    let password_saved = s.remember_password && settings::load_password().is_some();
     let subnet_warning = diag::subnet_warning(&s.radio_ip);
     SettingsView {
+        radio_user: s.radio_user.clone(),
         settings: s,
         password_saved,
         pc_ip,
@@ -115,14 +118,15 @@ fn save_settings(
     if s.radio_ip.parse::<Ipv4Addr>().is_err() {
         return Err(format!("\"{}\" is not an IPv4 address", s.radio_ip));
     }
+    settings::store_user(&s.radio_user)?;
     if let Some(p) = password.filter(|p| !p.is_empty()) {
         if s.remember_password {
-            settings::store_password(&s.radio_user, &p)?;
+            settings::store_password(&p)?;
         }
         settings::set_session_password(p);
     }
     if !s.remember_password {
-        settings::forget_password(&s.radio_user);
+        settings::forget_password();
     }
     s.save(&state.config_dir).map_err(|e| e.to_string())?;
     let warning = diag::subnet_warning(&s.radio_ip);
@@ -143,8 +147,8 @@ async fn connect_radio(state: State<'_, AppState>, password: Option<String>) -> 
     if let Some(p) = password.clone().filter(|p| !p.is_empty()) {
         settings::set_session_password(p);
     }
-    let password = settings::password_for(&s.radio_user)
-        .ok_or_else(|| "enter the radio's network password".to_string())?;
+    let password =
+        settings::password_for().ok_or_else(|| "enter the radio's network password".to_string())?;
     state
         .commands
         .send(Command::ConnectRadio(RadioSettings {
