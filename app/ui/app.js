@@ -273,11 +273,13 @@ function pickItem(name, module, desc) {
   const key = favKey(name, module || "");
   const fav = module && (settings?.favourites || []).includes(key);
   const sel = selected && selected.name === name && (!module || selected.module === module);
-  const tag = name.startsWith("REF") ? '<span class="tag ref">REF</span>' : '<span class="tag xrf">' + esc(name.slice(0, 3)) + "</span>";
+  const tag = name.startsWith("REF") ? '<span class="tag ref" aria-hidden="true">REF</span>' : '<span class="tag xrf" aria-hidden="true">' + esc(name.slice(0, 3)) + "</span>";
+  const label = `${name}${module ? " " + module : ""}${desc ? ", " + desc : ""}${sel ? ", selected" : ""}. Choose`;
+  const favLabel = `${fav ? "Remove" : "Add"} ${name} ${module} ${fav ? "from" : "to"} favourites`;
   return `<li class="${sel ? "sel" : ""}" data-name="${esc(name)}" data-module="${esc(module || "")}">
-    ${tag}<span class="name">${esc(name)}${module ? " " + esc(module) : ""}</span>
-    <span class="desc">${esc(desc || "")}</span>
-    ${module ? `<button class="star ${fav ? "on" : ""}" data-fav="${esc(key)}" title="Favourite">${fav ? "★" : "☆"}</button>` : ""}
+    <button type="button" class="pick" aria-label="${esc(label)}" ${sel ? 'aria-current="true"' : ""}>${tag}<span class="name">${esc(name)}${module ? " " + esc(module) : ""}</span>
+    <span class="desc">${esc(desc || "")}</span></button>
+    ${module ? `<button type="button" class="star ${fav ? "on" : ""}" data-fav="${esc(key)}" title="Favourite" aria-label="${esc(favLabel)}" aria-pressed="${fav ? "true" : "false"}"><span aria-hidden="true">${fav ? "★" : "☆"}</span></button>` : ""}
   </li>`;
 }
 function firstStops() {
@@ -306,12 +308,19 @@ document.querySelectorAll(".picks").forEach((ul) => ul.addEventListener("click",
     e.stopPropagation();
     const on = !star.classList.contains("on");
     settings.favourites = await call("set_favourite", { entry: star.dataset.fav, on });
+    const listId = ul.id;
     renderPicker();
     renderFavPick();
+    document.querySelector(`#${listId} [data-fav="${CSS.escape(star.dataset.fav)}"]`)?.focus();
     return;
   }
   const li = e.target.closest("li[data-name]");
-  if (li) choose(li.dataset.name, li.dataset.module || undefined);
+  if (li) {
+    const listId = ul.id, idx = [...ul.querySelectorAll("li[data-name]")].indexOf(li);
+    choose(li.dataset.name, li.dataset.module || undefined);
+    // The list was redrawn; put keyboard focus back where it was.
+    document.querySelectorAll(`#${listId} li[data-name]`)[idx]?.querySelector(".pick")?.focus();
+  }
 }));
 $("sel-module").addEventListener("change", () => { if (selected) selected.module = $("sel-module").value; renderFavPick(); renderRefInfo(); });
 $("btn-link").addEventListener("click", async () => {

@@ -103,6 +103,7 @@ function upcomingNets(limit) {
     .slice(0, limit);
 }
 let showAllNets = false;
+let lastRefInfo = "";
 function renderNets() {
   const el = document.getElementById("nets");
   if (!el) return;
@@ -114,7 +115,9 @@ function renderNets() {
   const more = document.getElementById("nets-more");
   if (more) {
     more.hidden = total <= 8;
-    more.textContent = showAllNets ? "Show fewer" : `Show the whole week (${total})`;
+    more.textContent = showAllNets ? "Show fewer nets" : `Show the whole week (${total} nets)`;
+    more.setAttribute("aria-expanded", showAllNets ? "true" : "false");
+    more.setAttribute("aria-controls", "nets");
   }
   const from = document.getElementById("nets-from");
   if (from) from.textContent = guide().nets_from ? `From the ${guide().nets_from}. Times are your local time.` : "";
@@ -122,7 +125,7 @@ function renderNets() {
 function renderRefInfo() {
   const el = document.getElementById("ref-info");
   if (!el) return;
-  if (!selected) { el.hidden = true; return; }
+  if (!selected) { el.hidden = true; el.innerHTML = ""; lastRefInfo = ""; return; }
   const { name, module } = selected;
   const rows = [];
   for (const n of notesFor(name, module)) {
@@ -140,9 +143,11 @@ function renderRefInfo() {
     rows.push(`<div class="small" style="margin-top:4px"><b>Nets here</b></div>` + nets.map(({ n, t }) =>
       `<div class="small">${esc(n.reflector)} ${esc(n.module)} · ${esc(whenText(t))} · ${esc(n.name)}${n.note ? ` <span class="muted">(${esc(n.note)})</span>` : ""}</div>`).join(""));
   }
-  el.innerHTML = rows.length
+  const html = rows.length
     ? `<div class="small"><b>${esc(name)}${module ? " " + esc(module) : ""}</b></div>` + rows.join("")
     : `<div class="muted small">No notes on ${esc(name)} yet.</div>`;
+  // Only touch the box when it changes, so screen readers announce it once.
+  if (lastRefInfo !== html) { el.innerHTML = html; lastRefInfo = html; }
   el.hidden = false;
 }
 document.addEventListener("click", (e) => {
