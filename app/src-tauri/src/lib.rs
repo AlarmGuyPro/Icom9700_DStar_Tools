@@ -120,6 +120,29 @@ fn save_settings(
     if s.radio_ip.parse::<Ipv4Addr>().is_err() {
         return Err(format!("\"{}\" is not an IPv4 address", s.radio_ip));
     }
+    let call_ok = s.callsign.is_empty()
+        || ((3..=8).contains(&s.callsign.len())
+            && s.callsign.chars().all(|c| c.is_ascii_alphanumeric()));
+    if !call_ok {
+        return Err(
+            "enter your callsign alone, 3 to 8 letters and digits (no /P or suffix)".into(),
+        );
+    }
+    let printable = |v: &str| v.chars().all(|c| c == ' ' || c.is_ascii_graphic());
+    if s.radio_user.len() > 16 || !printable(&s.radio_user) {
+        return Err(
+            "the radio's network user name is at most 16 characters, with no accents or other special letters"
+                .into(),
+        );
+    }
+    if let Some(p) = password.as_deref() {
+        if p.len() > 16 || !printable(p) {
+            return Err(
+                "the radio's network password is at most 16 characters, with no accents or other special letters"
+                    .into(),
+            );
+        }
+    }
     settings::store_user(&s.radio_user)?;
     if let Some(p) = password.filter(|p| !p.is_empty()) {
         if s.remember_password {
