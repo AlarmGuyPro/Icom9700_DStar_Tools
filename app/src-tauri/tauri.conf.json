@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "IC-9700 D-STAR",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "io.github.alarmguypro.ic9700dstar",
   "build": {
     "frontendDist": "../ui"
@@ -23,7 +23,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis",
+      "app",
+      "dmg",
+      "appimage",
+      "deb"
+    ],
     "category": "Utility",
     "shortDescription": "IC-9700 D-STAR reflector link over Ethernet",
     "licenseFile": "../../LICENSE",
@@ -33,6 +39,31 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "KQ4WLR",
+    "homepage": "https://github.com/AlarmGuyPro/Icom9700_DStar_Tools",
+    "copyright": "Copyright 2026 KQ4WLR. GPL-3.0-or-later.",
+    "longDescription": "Links an Icom IC-9700 over Ethernet to D-STAR reflectors (REF, XRF and XLX). The radio runs in Terminal Mode with this app as its gateway.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0"
+        ]
+      }
+    }
   }
 }

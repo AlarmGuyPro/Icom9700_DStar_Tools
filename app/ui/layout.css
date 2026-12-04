@@ -84,3 +84,12 @@ main:focus { outline: none; }
 .theme .auto { font-size: 11px; font-weight: 600; }
 .now .where { font-size: 15px; font-weight: 600; margin-top: 4px; min-height: 1.2em; }
 .now .text { color: var(--muted); font-style: italic; }
+
+/* ---------- new version available ---------- */
+.update-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 12px; padding: 8px 12px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.update-bar span { flex: 1; min-width: 12em; }
+.update-bar[hidden] { display: none; }

@@ -1,16 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window",
+  "description": "The main window. Links and folders are opened by the app's own commands, which check what they open, so the page itself gets no opener permissions.",
   "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "opener:default",
-    {
-      "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://www.qrz.com/*" }]
-    },
-    "opener:allow-open-path",
-    "opener:allow-reveal-item-in-dir"
-  ]
+  "permissions": ["core:default"]
 }

@@ -175,13 +175,7 @@ impl Guide {
         agent: &ureq::Agent,
     ) -> Vec<(&'static str, &'static str, usize, Option<String>)> {
         let mut out = vec![];
-        let get = |url: &str| -> Result<String, String> {
-            agent
-                .get(url)
-                .call()
-                .map_err(|e| e.to_string())
-                .and_then(|r| r.into_string().map_err(|e| e.to_string()))
-        };
+        let get = |url: &str| crate::directory::get_preferring_https(agent, url);
 
         let (n, err) = match get(XLX_LIST_URL) {
             Ok(t) => {

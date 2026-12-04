@@ -235,11 +235,7 @@ impl Directory {
             .build();
         let mut errors = vec![];
         for s in SOURCES {
-            let r = agent
-                .get(s.url)
-                .call()
-                .map_err(|e| e.to_string())
-                .and_then(|resp| resp.into_string().map_err(|e| e.to_string()));
+            let r = get_preferring_https(&agent, s.url);
             match r {
                 Ok(text) if HostBook::parse(&text).len() > 10 => {
                     if let Err(e) = std::fs::write(self.cached(s), &text) {
@@ -332,6 +328,26 @@ pub fn link_name(name: &str) -> String {
         Some(num) => format!("XRF{num}"),
         None => name,
     }
+}
+
+/// Fetches a list over HTTPS when the server offers it, else over plain
+/// HTTP (some list servers only speak HTTP). HTTPS keeps anyone on the
+/// path from quietly changing the reflector addresses.
+pub fn get_preferring_https(agent: &ureq::Agent, url: &str) -> Result<String, String> {
+    let fetch = |u: &str| {
+        agent
+            .get(u)
+            .call()
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.into_string().map_err(|e| e.to_string()))
+    };
+    if let Some(rest) = url.strip_prefix("http://") {
+        match fetch(&format!("https://{rest}")) {
+            Ok(t) => return Ok(t),
+            Err(e) => tracing::debug!("HTTPS failed for {rest} ({e}), trying HTTP"),
+        }
+    }
+    fetch(url)
 }
 
 #[cfg(test)]

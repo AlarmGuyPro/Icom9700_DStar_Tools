@@ -7,6 +7,7 @@ pub mod crash;
 mod diag;
 mod logs;
 mod settings;
+mod update;
 
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
@@ -305,6 +306,27 @@ fn set_favourite(state: State<'_, AppState>, entry: String, on: bool) -> Res<Vec
     Ok(s.favourites.clone())
 }
 
+/// A newer release on GitHub, if there is one.
+#[tauri::command]
+async fn check_update() -> Option<update::Update> {
+    tauri::async_runtime::spawn_blocking(|| update::check(env!("CARGO_PKG_VERSION")))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Opens a release page (only GitHub links to this project).
+#[tauri::command]
+fn open_release(app: tauri::AppHandle, url: String) -> Res<()> {
+    use tauri_plugin_opener::OpenerExt;
+    if !url.starts_with("https://github.com/AlarmGuyPro/Icom9700_DStar_Tools/") {
+        return Err("not a release link".into());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn open_qrz(app: tauri::AppHandle, callsign: String) -> Res<()> {
     use tauri_plugin_opener::OpenerExt;
@@ -548,6 +570,8 @@ pub fn run() {
             set_favourite,
             quit_app,
             open_qrz,
+            check_update,
+            open_release,
             open_log_folder,
             export_diagnostics,
             replay_last,

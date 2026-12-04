@@ -635,7 +635,9 @@ impl Lookup {
             country: country_for(call).map(str::to_string),
             ..Default::default()
         };
-        if online {
+        // Only plain callsigns go into a web address.
+        let plain = base.len() <= 10 && base.chars().all(|c| c.is_ascii_alphanumeric());
+        if online && plain {
             if let Some((city, state, country, source)) =
                 self.radioid(&base).or_else(|| self.hamdb(&base))
             {

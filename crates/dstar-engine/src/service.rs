@@ -360,7 +360,7 @@ impl State {
                 } else {
                     s.callsign.clone()
                 },
-                radio_ip: None,
+                radio_ip: Some(s.ip),
                 sniff_ports: vec![],
             };
             match g3::start(cfg, self.capture.clone()).await {
@@ -380,6 +380,7 @@ impl State {
         if let Some(g) = &self.g3 {
             // Reflector audio can be sent before the radio has keyed up.
             g.set_radio(s.ip).await;
+            g.allow_only(s.ip);
         }
         let cfg = RadioConfig {
             radio: SocketAddrV4::new(s.ip, 50001),

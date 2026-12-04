@@ -47,6 +47,11 @@
   </header>
 
   <main id="main" tabindex="-1">
+    <div class="update-bar" id="update-bar" role="status" hidden>
+      <span>Version <b id="update-version"></b> is available.</span>
+      <button class="primary" id="btn-update">Get it</button>
+      <button id="btn-update-later" aria-label="Hide until the next version">Not now</button>
+    </div>
     <!-- LISTEN -->
     <section id="tab-listen" class="page active" role="tabpanel" aria-labelledby="tabbtn-listen">
       <h2 class="sr-only">Listen</h2>
@@ -73,6 +78,14 @@
       </section>
 
       <!-- Terminal Mode instructions, shown until the radio is in it -->
+      <div class="card callout info" id="echo-callout" role="region" aria-labelledby="echo-title" hidden>
+        <div class="callout-icon" aria-hidden="true">i</div>
+        <div class="callout-body">
+          <h3 id="echo-title">The echo test is on</h3>
+          <p class="muted">What you say is played back to you, not sent to the reflector.</p>
+          <div class="row"><button class="primary" id="btn-echo-off">Turn the echo test off</button></div>
+        </div>
+      </div>
       <div class="card callout info" id="to-callout" role="region" aria-labelledby="to-title" hidden>
         <div class="callout-icon" aria-hidden="true">i</div>
         <div class="callout-body">
@@ -130,24 +143,6 @@
             <div class="msg" id="link-msg" role="status"></div>
           </section>
 
-          <section class="card test" aria-labelledby="test-h">
-            <h3 id="test-h">Test the audio</h3>
-            <div class="test-row">
-              <div>
-                <b id="replay-h">Play last again</b>
-                <div class="muted small" id="replay-info">Plays the last transmission heard to the radio, so you can check the audio any time.</div>
-              </div>
-              <button id="btn-replay" aria-describedby="replay-info"><span aria-hidden="true">▶ </span>Play</button>
-            </div>
-            <div class="test-row">
-              <div>
-                <b id="echo-h">Echo test</b>
-                <div class="muted small" id="echo-info">Like a parrot: key up, talk, let go, and the app plays you back through the radio. Nothing is sent to the reflector.</div>
-              </div>
-              <label class="switch"><input type="checkbox" role="switch" id="echo" aria-labelledby="echo-h" aria-describedby="echo-info"><span aria-hidden="true"></span></label>
-            </div>
-            <div class="msg" id="test-msg" role="status"></div>
-          </section>
 
           <section class="card" aria-labelledby="heard-h">
             <h3 id="heard-h">Recently heard</h3>
@@ -262,6 +257,24 @@
         <button id="btn-diag" class="primary">Download diagnostics</button>
         <div class="msg" id="diag-msg" role="status"></div>
       </div>
+      <section class="card test" aria-labelledby="test-h">
+        <h3 id="test-h">Test the audio</h3>
+        <div class="test-row">
+          <div>
+            <b id="replay-h">Play last again</b>
+            <div class="muted small" id="replay-info">Plays the last transmission heard to the radio, so you can check the audio any time.</div>
+          </div>
+          <button id="btn-replay" aria-describedby="replay-info"><span aria-hidden="true">▶ </span>Play</button>
+        </div>
+        <div class="test-row">
+          <div>
+            <b id="echo-h">Echo test</b>
+            <div class="muted small" id="echo-info">Like a parrot: key up, talk, let go, and the app plays you back through the radio. Nothing is sent to the reflector.</div>
+          </div>
+          <label class="switch"><input type="checkbox" role="switch" id="echo" aria-labelledby="echo-h" aria-describedby="echo-info"><span aria-hidden="true"></span></label>
+        </div>
+        <div class="msg" id="test-msg" role="status"></div>
+      </section>
       <div class="card">
         <h3>Stream health</h3>
         <p class="muted small">Lost frames and jitter for each transmission heard. Under 2% loss sounds clean.</p>

@@ -584,6 +584,7 @@ function renderTest() {
     ? `Plays ${t.replay_from}'s last transmission (${t.replay_seconds.toFixed(0)} s) to the radio again, so you can check the audio any time.`
     : "Plays the last transmission heard to the radio again. Available once someone has talked on the reflector.";
   $("echo").checked = t.echo;
+  $("echo-callout").hidden = !t.echo;
   $("echo-info").textContent = t.echo
     ? (t.last_radio_seconds != null
       ? `On. Heard your last transmission (${t.last_radio_seconds.toFixed(1)} s). Key up again to repeat. Turn off when done.`
@@ -595,6 +596,7 @@ $("btn-replay").addEventListener("click", async () => {
   if (status?.radio?.state !== "connected") { setMsg("test-msg", "Connect to the radio first.", "bad"); return; }
   await call("replay_last", {}, "test-msg");
 });
+$("btn-echo-off").addEventListener("click", () => call("set_echo", { on: false }, "test-msg"));
 $("echo").addEventListener("change", async (e) => {
   setMsg("test-msg", "");
   await call("set_echo", { on: e.target.checked }, "test-msg");
@@ -893,3 +895,23 @@ let appVersion = "";
   });
   await listen("directory", loadDirectory);
 })();
+
+// ---------- new version check (at most once a day) ----------
+let update = null;
+async function checkUpdate() {
+  const last = Number(store.get("update-checked") || 0);
+  if (Date.now() - last < 24 * 3600 * 1000 && !store.get("update-found")) return;
+  store.set("update-checked", String(Date.now()));
+  try { update = await invoke("check_update"); } catch { update = null; }
+  store.set("update-found", update ? "1" : "");
+  if (!update || store.get("update-skip") === update.version) return;
+  $("update-version").textContent = update.version;
+  $("update-bar").hidden = false;
+  announce(`Version ${update.version} of the app is available.`);
+}
+$("btn-update").addEventListener("click", () => { if (update) invoke("open_release", { url: update.url }).catch(() => {}); });
+$("btn-update-later").addEventListener("click", () => {
+  if (update) store.set("update-skip", update.version);
+  $("update-bar").hidden = true;
+});
+setTimeout(checkUpdate, 5000);
