@@ -394,6 +394,7 @@ function renderStatus() {
     row("Lost frames filled with silence", p.filled),
     row("Arrived too late to play", p.late),
     row("Skipped to catch up", p.skipped),
+    row("Overlapping streams held back", p.waited ?? 0),
   ].join("");
   renderSteps();
 }
