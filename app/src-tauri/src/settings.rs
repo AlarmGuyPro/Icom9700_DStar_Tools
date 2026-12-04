@@ -203,4 +203,117 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"radio_user":"old"}"#).unwrap();
         assert_eq!(old.radio_user, "old");
     }
+
+    /// A credential store in memory, shared by every entry, standing in for
+    /// Credential Manager / Keychain / Secret Service.
+    mod memstore {
+        use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
+        use std::any::Any;
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        pub static STORE: Mutex<Option<HashMap<String, Vec<u8>>>> = Mutex::new(None);
+        pub static BROKEN: Mutex<bool> = Mutex::new(false);
+
+        struct Cred(String);
+        impl CredentialApi for Cred {
+            fn set_secret(&self, s: &[u8]) -> keyring::Result<()> {
+                if *BROKEN.lock().unwrap() {
+                    return Err(keyring::Error::NoStorageAccess("test".into()));
+                }
+                STORE
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(HashMap::new)
+                    .insert(self.0.clone(), s.to_vec());
+                Ok(())
+            }
+            fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+                STORE
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(HashMap::new)
+                    .get(&self.0)
+                    .cloned()
+                    .ok_or(keyring::Error::NoEntry)
+            }
+            fn delete_credential(&self) -> keyring::Result<()> {
+                STORE
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(HashMap::new)
+                    .remove(&self.0)
+                    .map(|_| ())
+                    .ok_or(keyring::Error::NoEntry)
+            }
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+        pub struct Builder;
+        impl CredentialBuilderApi for Builder {
+            fn build(
+                &self,
+                _: Option<&str>,
+                service: &str,
+                user: &str,
+            ) -> keyring::Result<Box<Credential>> {
+                Ok(Box::new(Cred(format!("{service}|{user}"))))
+            }
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+    }
+
+    #[test]
+    fn moves_an_old_user_name_and_password_into_the_credential_store() {
+        keyring::set_default_credential_builder(Box::new(memstore::Builder));
+        let dir = std::env::temp_dir().join(format!("ic9700-settings-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(FILE);
+
+        // A store that refuses: nothing is lost, the file stays as it was.
+        *memstore::BROKEN.lock().unwrap() = true;
+        let old = r#"{"radio_ip":"192.168.1.5","radio_user":"OLDUSER","callsign":"N0CALL"}"#;
+        std::fs::write(&file, old).unwrap();
+        let s = Settings::load(&dir);
+        assert_eq!(s.radio_user, "OLDUSER");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+        *memstore::BROKEN.lock().unwrap() = false;
+
+        // The old version's password key.
+        old_entry("OLDUSER").unwrap().set_password("oldpw").unwrap();
+        let s = Settings::load(&dir);
+        assert_eq!(s.radio_user, "OLDUSER");
+        assert_eq!(s.callsign, "N0CALL");
+        assert_eq!(load_user().as_deref(), Some("OLDUSER"));
+        assert_eq!(load_password().as_deref(), Some("oldpw"));
+        assert!(
+            old_entry("OLDUSER").unwrap().get_password().is_err(),
+            "old key removed"
+        );
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            !text.contains("OLDUSER"),
+            "user name gone from the file: {text}"
+        );
+        assert!(text.contains("192.168.1.5"), "everything else kept");
+
+        // Next start: the name comes from the store.
+        let s = Settings::load(&dir);
+        assert_eq!(s.radio_user, "OLDUSER");
+        assert_eq!(password_for().as_deref(), Some("oldpw"));
+
+        // Saving keeps it out of the file.
+        s.save(&dir).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("OLDUSER"));
+
+        // Forgetting the password removes it; clearing the name removes it.
+        forget_password();
+        assert!(load_password().is_none());
+        store_user("").unwrap();
+        assert!(load_user().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
