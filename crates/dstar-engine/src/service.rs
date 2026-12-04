@@ -311,6 +311,9 @@ struct State {
     link_from: Option<(String, char)>,
     /// The radio stream being sent to the reflector, and its next sequence number.
     tx_stream: Option<(u16, u8)>,
+    /// The last radio stream already considered for sending, so its
+    /// repeated headers don't repeat the decision or its note.
+    refused_stream: Option<u16>,
     /// UR, R1, R2 as last read from the radio.
     radio_calls: Option<[u8; 24]>,
     to_write_pending: bool,
@@ -591,7 +594,10 @@ impl State {
                     }
                     let (name, value) = setting_reply(&body).unwrap();
                     self.setting_reads_pending = self.setting_reads_pending.saturating_sub(1);
-                    info!("radio setting {name}: {value}");
+                    // Logged when it changes: the TO field is read often.
+                    if st.settings.get(&name) != Some(&value) {
+                        info!("radio setting {name}: {value}");
+                    }
                     st.settings.insert(name, value);
                 }
                 Reply::Ng => {
@@ -680,8 +686,12 @@ impl State {
                 self.dirty = true;
             }
             G3Event::ConfigRequest { requested, .. } => {
+                // The radio wants to call this station directly (its TO
+                // holds a callsign, often set by RX>CS). This app links
+                // reflectors and has no callsign routes, so the radio gives
+                // up after a few header-only packets.
                 self.note(format!(
-                    "the radio asked for a route to {}",
+                    "the radio tried to call {} directly, which this app doesn't do. To talk on the reflector, set TO to CQCQCQ.",
                     trim(requested)
                 ))
                 .await;
@@ -881,10 +891,22 @@ impl State {
 
     /// Starts sending a radio transmission to the reflector, if linked.
     async fn start_tx(&mut self, stream_id: u16, radio: &Header, ur: crate::Callsign) {
-        if self.tx_stream.is_some_and(|(id, _)| id == stream_id) {
+        if self.tx_stream.is_some_and(|(id, _)| id == stream_id)
+            || self.refused_stream == Some(stream_id)
+        {
             return; // the radio repeats its header
         }
         self.tx_stream = None;
+        self.refused_stream = Some(stream_id);
+        // A header with a control flag (no response, ACK, relay
+        // unavailable, ...) is the radio's own signalling, not a call.
+        if radio.flags[0] & 0x07 != 0 {
+            debug!(
+                "radio stream {stream_id:04X} is a control header (flags {:02X}), not sent",
+                radio.flags[0]
+            );
+            return;
+        }
         if self.replay.echo {
             info!("your transmission is for the echo test, not sent to the reflector");
             return;
@@ -1047,6 +1069,7 @@ async fn run(
         replay: crate::replay::Replay::default(),
         link_from: None,
         tx_stream: None,
+        refused_stream: None,
         radio_calls: None,
         to_write_pending: false,
         heard: HashMap::new(),
