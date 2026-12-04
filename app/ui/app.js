@@ -226,6 +226,11 @@ function showWhere(call) {
   $("now-where").textContent = whereFor(c);
   fetchWhere(c);
 }
+// For the table: the state or province if known, else the country.
+function whereShort(call) {
+  const w = where[String(call || "").trim()];
+  return w && w !== "pending" ? (w.state || w.country || "") : "";
+}
 function whereFor(call) {
   const w = where[String(call || "").trim()];
   return w && w !== "pending" ? whereText(w) : "";
@@ -241,8 +246,8 @@ function renderHeard() {
     .map((h) => `<tr class="${h.active ? "active" : ""}">
       <td>${esc(fmtTime(h.started_unix_ms))}</td>
       <td>${callLink(h.callsign)}${h.source === "radio" ? ' <span class="muted small">(you)</span>' : ""}</td>
-      <td>${esc(whereFor(h.callsign))}</td>
-      <td>${esc(h.text || "")}</td>
+      <td class="clip" title="${esc(whereFor(h.callsign))}">${esc(whereShort(h.callsign))}</td>
+      <td class="clip" title="${esc(h.text || "")}">${esc(h.text || "")}</td>
       <td>${h.active ? "talking" : esc(fmtLen(h.duration_ms))}</td>
       <td>${h.active ? "" : lossBadge(h.loss_percent)}</td></tr>`);
   $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="6" class="muted">Nothing yet.</td></tr>';

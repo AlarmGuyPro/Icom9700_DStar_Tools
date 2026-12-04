@@ -93,3 +93,10 @@ main:focus { outline: none; }
 }
 .update-bar span { flex: 1; min-width: 12em; }
 .update-bar[hidden] { display: none; }
+
+/* Wide tables scroll sideways inside their card on narrow windows. */
+.table-scroll { overflow-x: auto; max-width: 100%; }
+.table-scroll table { min-width: 100%; }
+#heard-body td.clip { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#heard-body td:first-child { white-space: nowrap; }
+#heard-body td:nth-child(2) { max-width: 8em; overflow-wrap: anywhere; }

@@ -146,11 +146,13 @@
 
           <section class="card" aria-labelledby="heard-h">
             <h3 id="heard-h">Recently heard</h3>
-            <table class="heard">
-              <caption class="sr-only">Recently heard transmissions, newest first</caption>
-              <thead><tr><th>Time</th><th>Callsign</th><th>Where</th><th>Message</th><th>Length</th><th>Loss</th></tr></thead>
-              <tbody id="heard-body"><tr><td colspan="6" class="muted">Nothing yet.</td></tr></tbody>
-            </table>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Recently heard table">
+              <table class="heard">
+                <caption class="sr-only">Recently heard transmissions, newest first</caption>
+                <thead><tr><th>Time</th><th>Callsign</th><th>Where</th><th>Message</th><th>Length</th><th>Loss</th></tr></thead>
+                <tbody id="heard-body"><tr><td colspan="6" class="muted">Nothing yet.</td></tr></tbody>
+              </table>
+            </div>
           </section>
         </div>
 
@@ -278,11 +280,13 @@
       <div class="card">
         <h3>Stream health</h3>
         <p class="muted small">Lost frames and jitter for each transmission heard. Under 2% loss sounds clean.</p>
-        <table class="heard">
-          <caption class="sr-only">Stream health per transmission</caption>
-          <thead><tr><th>Time</th><th>From</th><th>Callsign</th><th>Frames</th><th>Lost</th><th>Jitter</th></tr></thead>
-          <tbody id="health-body"></tbody>
-        </table>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Stream health table">
+          <table class="heard">
+            <caption class="sr-only">Stream health per transmission</caption>
+            <thead><tr><th>Time</th><th>From</th><th>Callsign</th><th>Frames</th><th>Lost</th><th>Jitter</th></tr></thead>
+            <tbody id="health-body"></tbody>
+          </table>
+        </div>
       </div>
       <div class="card">
         <h3>Playout to the radio</h3>

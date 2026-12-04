@@ -156,3 +156,39 @@ mod tests {
         assert_eq!(super::civil_from_days(20_789), (2026, 12, 2));
     }
 }
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn writes_a_readable_zip_with_everything() {
+        let root = std::env::temp_dir().join(format!("ic9700-diag-test-{}", std::process::id()));
+        let logs = root.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("app.log"), "a log line\n").unwrap();
+        std::fs::write(root.join("settings.json"), "{\"callsign\":\"N0CALL\"}").unwrap();
+        let parts = Parts {
+            log_dir: logs,
+            startup_log: root.join("missing-startup.log"),
+            settings_json: root.join("settings.json"),
+            extra_file: root.join("missing-extra.txt"),
+            json: vec![("status.json", "{}".into())],
+            system: system_text("1.0.0", "", ""),
+        };
+        let path = export(&parts, &root.join("out")).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..z.len())
+            .map(|i| z.by_index(i).unwrap().name().unwrap().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["logs/app.log", "settings.json", "status.json", "system.txt"]
+        );
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("logs/app.log").unwrap(), &mut s).unwrap();
+        assert_eq!(s, "a log line\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
