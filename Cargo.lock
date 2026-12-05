@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "dstar-engine"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "hex",
  "rand",
@@ -1780,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "ic9700-diag"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1797,7 +1797,7 @@ dependencies = [
 
 [[package]]
 name = "ic9700-dstar-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "dstar-engine",
  "keyring",
