@@ -6,9 +6,12 @@
 //! short buffer (`PREFILL`) and hands out exactly one frame every 20 ms,
 //! by frame number:
 //!
-//! * a frame that hasn't arrived when it is due is replaced by AMBE
+//! * a frame that is lost (later ones have arrived) is replaced by AMBE
 //!   silence, with the right sync or filler slow data, so the radio's
 //!   frame counter and superframe sync stay intact;
+//! * if nothing newer has arrived yet, playback waits a frame instead, so
+//!   a sender whose clock runs slow doesn't cause a steady trickle of
+//!   silence and dropped frames;
 //! * a frame that arrives after its slot has passed is dropped;
 //! * if the stream stops without an end frame, an end frame is sent after
 //!   `STALL_END`, so the radio stops receiving cleanly;
@@ -47,6 +50,8 @@ pub struct PlayoutStats {
     pub skipped: u64,
     /// Streams that arrived while another was playing.
     pub waited: u64,
+    /// Times playback waited 20 ms for a frame that was on its way.
+    pub stretched: u64,
 }
 
 struct Active {
@@ -187,6 +192,15 @@ impl Playout {
                         // drifting, and wait to see whether it resumes.
                         a.start += FRAME;
                         a.holding = true;
+                        break;
+                    }
+                    None if a.buf.is_empty() => {
+                        // Still arriving, just not this frame yet: the
+                        // sender's clock runs a little slow, or this one is
+                        // a few ms late. Wait one frame rather than play
+                        // silence and then throw the real frame away.
+                        a.start += FRAME;
+                        self.stats.stretched += 1;
                         break;
                     }
                     None => {
@@ -451,6 +465,32 @@ mod tests {
         let mut x = v(seq, last);
         x.stream_id = id;
         x
+    }
+
+    #[test]
+    fn a_sender_with_a_slow_clock_plays_without_gaps() {
+        // 300 frames arriving every 21 ms instead of 20: 300 ms of drift.
+        let t0 = Instant::now();
+        let mut p = Playout::new();
+        p.header(7, &header(), t0);
+        let mut out = vec![];
+        let mut t = t0;
+        let mut next_rx = t0;
+        let mut i = 0u32;
+        while t < t0 + Duration::from_secs(8) {
+            while i < 300 && next_rx <= t {
+                p.voice(v((i % 21) as u8, i == 299), next_rx);
+                i += 1;
+                next_rx += Duration::from_millis(21);
+            }
+            out.extend(p.poll(t));
+            t += Duration::from_millis(5);
+        }
+        let got = played(&out);
+        assert_eq!(got.len(), 300);
+        assert_eq!(p.stats.filled, 0, "no silence put in");
+        assert_eq!(p.stats.late, 0, "no real frame thrown away");
+        assert!(got[299].2);
     }
 
     #[test]
