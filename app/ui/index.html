@@ -101,7 +101,7 @@
       <div class="card callout info" id="echo-callout" role="region" aria-labelledby="echo-title" hidden>
         <div class="callout-icon" aria-hidden="true">i</div>
         <div class="callout-body">
-          <h3 id="echo-title">The echo test is on</h3>
+          <h3 id="echo-title">The Echo Test Is On</h3>
           <p class="muted">What you say is played back to you, not sent to the reflector.</p>
           <div class="row"><button class="primary" id="btn-echo-off">Turn the echo test off</button></div>
         </div>
@@ -109,7 +109,7 @@
       <div class="card callout info" id="to-callout" role="region" aria-labelledby="to-title" hidden>
         <div class="callout-icon" aria-hidden="true">i</div>
         <div class="callout-body">
-          <h3 id="to-title">Your radio's TO is set to <span id="to-value"></span></h3>
+          <h3 id="to-title">Your Radio's TO Is Set To <span id="to-value"></span></h3>
           <p class="muted">That's the radio's own setting, not the app's link. The app decides which reflector you're on (see Reflector above). To talk on the reflector, TO must be <b>CQCQCQ</b>; listening works either way.</p>
           <div class="row"><button class="primary" id="btn-set-to">Set TO to CQCQCQ</button><span class="small muted">or on the radio, choose TO › CQCQCQ.</span></div>
           <div class="msg" id="to-msg" role="status"></div>
@@ -119,7 +119,7 @@
       <div class="card callout" id="term-callout" role="region" aria-labelledby="term-title" hidden>
         <div class="callout-icon" aria-hidden="true">!</div>
         <div class="callout-body">
-          <h3 id="term-title">Now put the radio in Terminal Mode</h3>
+          <h3 id="term-title">Now Put The Radio In Terminal Mode</h3>
           <p class="muted" id="term-why">The app can't switch this for you: Icom has no network command for it. It takes a few seconds on the radio's touch screen.</p>
           <ol class="keys" aria-label="Steps on the radio">
             <li>press <span class="key">MENU</span></li>
@@ -165,7 +165,7 @@
 
 
           <section class="card" aria-labelledby="heard-h">
-            <h3 id="heard-h">Recently heard</h3>
+            <h3 id="heard-h">Recently Heard</h3>
             <div class="table-scroll" tabindex="0" role="region" aria-label="Recently heard table">
               <table class="heard">
                 <caption class="sr-only">Recently heard transmissions, newest first</caption>
@@ -178,18 +178,18 @@
 
         <div class="col picker">
           <section class="card panel find" aria-labelledby="search-h">
-            <h3 id="search-h"><label for="search"><span class="find-icon" aria-hidden="true">⌕</span> Find a reflector</label></h3>
+            <h3 id="search-h"><label for="search"><span class="find-icon" aria-hidden="true">⌕</span> Find A Reflector</label></h3>
             <p class="hint" id="search-hint">Type a reflector (REF030, XLX307), a country, a net or a group name. Pick a result to link to it.</p>
             <input id="search" type="search" placeholder="Type here to search…" aria-describedby="search-hint" autocomplete="off">
             <div class="ref-info" id="ref-info" role="region" aria-label="About the chosen reflector" aria-live="polite" hidden></div>
           </section>
           <section class="card panel" aria-labelledby="first-stops-h">
-            <h3 id="first-stops-h">Good first stops</h3>
+            <h3 id="first-stops-h">Good First Stops</h3>
             <p class="muted small">Busy places where you are likely to hear someone.</p>
             <ul class="picks" id="first-stops" aria-labelledby="first-stops-h"></ul>
           </section>
           <section class="card panel" aria-labelledby="nets-h">
-            <h3 id="nets-h">Nets coming up</h3>
+            <h3 id="nets-h">Nets Coming Up</h3>
             <p class="muted small" id="nets-from"></p>
             <ul class="picks" id="nets" aria-labelledby="nets-h" aria-describedby="nets-from"></ul>
             <button class="ghost small" id="nets-more" hidden></button>
@@ -200,7 +200,7 @@
           </section>
           <section class="card panel" aria-labelledby="all-h">
             <div class="all-head">
-              <h3 id="all-h">All reflectors <span class="muted small" id="all-count"></span></h3>
+              <h3 id="all-h">All Reflectors <span class="muted small" id="all-count"></span></h3>
               <select id="country-filter" aria-label="Show reflectors in one country"><option value="">All countries</option></select>
             </div>
             <p class="muted small">Countries come from the XLX directory or the reflector's web address; REF reflectors mostly show Unknown.</p>
@@ -216,11 +216,12 @@
       <div class="card welcome" id="welcome" hidden>
         <h3>Welcome</h3>
         <p>Fill in your radio's address, its network login and your callsign, then follow the steps on the right. Once the radio connects, the app opens on the Listen page from then on.</p>
+        <p class="disclaimer"><b>Free, experimental software. Use at your own risk.</b> It comes with no warranty of any kind. You are responsible for your station and for operating within your licence. It is not made or supported by Icom. Full terms are under About This App on the Status page.</p>
       </div>
       <div class="grid">
         <div class="col">
           <div class="card">
-            <h3>Your radio and callsign</h3>
+            <h3>Your Radio And Callsign</h3>
             <form id="settings-form" class="form">
               <label>Radio IP address <input name="radio_ip" placeholder="192.168.1.50" required></label>
               <div class="msg warn" id="subnet-msg" role="status"></div>
@@ -230,7 +231,7 @@
               <label>Your callsign <input name="callsign" placeholder="your call"></label>
               <label>Radio firmware version <input name="firmware" placeholder="e.g. 1.50"></label>
               <details>
-                <summary>More options</summary>
+                <summary>More Options</summary>
                 <label>Module you appear as on XRF/XLX <input name="local_module" maxlength="1"></label>
                 <label class="check"><input type="checkbox" name="set_dv"> Switch the radio to DV when connecting (and back when closing)</label>
                 <label class="check"><input type="checkbox" name="auto_connect"> Connect to the radio when the app starts</label>
@@ -246,7 +247,7 @@
           </div>
 
           <div class="card">
-            <h3>Reflector lists</h3>
+            <h3>Reflector Lists</h3>
             <p class="muted small">Addresses are merged from every list below and each one is tried until a reflector answers.</p>
             <table class="plain"><caption class="sr-only">Reflector list sources</caption><tbody id="sources"></tbody></table>
             <div class="row"><button id="btn-refresh">Download lists now</button></div>
@@ -256,7 +257,7 @@
 
         <div class="col">
           <div class="card">
-            <h3>Radio setup, step by step</h3>
+            <h3>Radio Setup, Step By Step</h3>
             <p class="muted small">The app sets what it can over the network. For everything else, here is exactly what to set on the radio. Each step turns green when the app can see it is right. Menu names are as on firmware 1.50.</p>
             <ol class="steps" id="steps"></ol>
           </div>
@@ -267,15 +268,27 @@
     <!-- STATUS -->
     <section id="tab-status" class="page" role="tabpanel" aria-labelledby="tabbtn-status">
       <h2 class="sr-only">Status</h2>
+      <p class="status-summary" id="status-summary" role="status"></p>
       <div class="grid">
-        <section class="card col" aria-labelledby="st-radio-h"><h3 id="st-radio-h">App and radio</h3><table class="plain" aria-labelledby="st-radio-h"><tbody class="status-radio"></tbody></table></section>
-        <section class="card col" aria-labelledby="st-link-h"><h3 id="st-link-h">Gateway and reflector</h3><table class="plain" aria-labelledby="st-link-h"><tbody class="status-link"></tbody></table></section>
+        <section class="card col" aria-labelledby="st-radio-h"><h3 id="st-radio-h">App And Radio</h3><table class="plain" aria-labelledby="st-radio-h"><tbody class="status-radio"></tbody></table></section>
+        <section class="card col" aria-labelledby="st-link-h"><h3 id="st-link-h">Gateway And Reflector</h3><table class="plain" aria-labelledby="st-link-h"><tbody class="status-link"></tbody></table></section>
       </div>
       <div class="card">
-        <h3 id="st-read-h">Read from the radio</h3>
+        <h3 id="st-read-h">Read From The Radio</h3>
         <p class="muted small">Read over the network when the app connects. The app changes none of these, except the TO call sign when you press "Set TO to CQCQCQ" on the Listen page.</p>
         <table class="plain" aria-labelledby="st-read-h"><tbody id="radio-settings"></tbody></table>
       </div>
+      <section class="card about" aria-labelledby="about-h">
+        <h3 id="about-h">About This App</h3>
+        <p>IC-9700 D-STAR <span id="about-version"></span> links an Icom IC-9700 to D-STAR reflectors over your network. It is free, open-source software under the GNU General Public License, version 3 or later.</p>
+        <p class="disclaimer"><b>Experimental software, use at your own risk.</b> It is provided "as is", without warranty of any kind, express or implied, including the warranties of merchantability and fitness for a particular purpose. The authors and contributors are not liable for any damage, loss or other consequence of using it, including damage to equipment and regulatory consequences. You are solely responsible for the operation of your station, including any transmission made while it runs, and for following the rules of your licence and your country.</p>
+        <p class="muted small">Not affiliated with, endorsed by or supported by Icom Inc., JARL, or any reflector or gateway network. Icom and IC-9700 are trademarks of Icom Inc.</p>
+        <div class="about-links">
+          <button id="btn-project">Project Page And Source Code</button>
+          <button id="btn-licence">Full Licence</button>
+          <button id="btn-issues">Report A Problem</button>
+        </div>
+      </section>
     </section>
 
     <!-- DEBUG -->
@@ -290,25 +303,49 @@
         <div class="msg" id="diag-msg" role="status"></div>
       </div>
       <section class="card test" aria-labelledby="test-h">
-        <h3 id="test-h">Test the audio</h3>
+        <h3 id="test-h">Test The Audio</h3>
         <div class="test-row">
           <div>
-            <b id="replay-h">Play last again</b>
+            <b id="replay-h">Play Last Again</b>
             <div class="muted small" id="replay-info">Plays the last transmission heard to the radio, so you can check the audio any time.</div>
           </div>
           <button id="btn-replay" aria-describedby="replay-info"><span aria-hidden="true">▶ </span>Play</button>
         </div>
         <div class="test-row">
           <div>
-            <b id="echo-h">Echo test</b>
+            <b id="echo-h">Echo Test</b>
             <div class="muted small" id="echo-info">Like a parrot: key up, talk, let go, and the app plays you back through the radio. Nothing is sent to the reflector.</div>
           </div>
           <label class="switch"><input type="checkbox" role="switch" id="echo" aria-labelledby="echo-h" aria-describedby="echo-info"><span aria-hidden="true"></span></label>
         </div>
         <div class="msg" id="test-msg" role="status"></div>
+        <details class="help-more">
+          <summary>Why Test, And What To Check If It Doesn't Work</summary>
+          <p><b>Why test:</b> both tests check the whole path between this app and your radio without waiting for someone to talk on a reflector. Use them the first time you set up, after changing radio or network settings, or when a reflector seems silent and you're not sure whether anything is wrong.</p>
+          <ul>
+            <li><b>Play Last Again</b> checks the path from the app to the radio's speaker.</li>
+            <li><b>Echo Test</b> also checks the path from the radio's microphone to the app, so you can hear how you sound before you talk on a reflector.</li>
+          </ul>
+          <p><b>If you hear nothing from Play Last Again:</b></p>
+          <ol>
+            <li>Something must have been heard first. Check the Recently Heard list on the Listen page has an entry.</li>
+            <li>The Listen page should show Radio: Connected and Terminal Mode: On. If not, the Status page says what to do.</li>
+            <li>Turn up the radio's AF volume, and set the squelch so it's open on the band in use.</li>
+            <li>Turn digital squelch off: press the radio's DSQL key or set it so DSQL/CSQL doesn't show. With it on, the radio mutes calls not addressed to you.</li>
+            <li>Check "Voice frames sent to the radio" on the Status page goes up while it plays. If it does and you still hear nothing, check the radio's Gateway Repeater address is this computer (Setup step 4).</li>
+          </ol>
+          <p><b>If the echo test doesn't play you back:</b></p>
+          <ol>
+            <li>Check the switch is on (the Listen page says so too) and talk for at least two seconds before letting go.</li>
+            <li>After you key up, the Status page should say "Radio has checked in: yes". If not, check the Terminal/AP Call Sign on the radio (Setup step 4).</li>
+            <li>Allow the app through this computer's firewall on private networks (Setup step 5). The radio sends its audio to this computer on UDP ports 12345, 12346 and 40000.</li>
+          </ol>
+          <p><b>If it sounds choppy:</b> look at Stream Health and Playout To The Radio below. Use a wired connection for the radio if you can.</p>
+          <p><b>Still stuck?</b> Press Download Diagnostics at the top of this page and send the zip with a short note of what you tried.</p>
+        </details>
       </section>
       <div class="card">
-        <h3>Stream health</h3>
+        <h3>Stream Health</h3>
         <p class="muted small">Lost frames and jitter for each transmission heard. Under 2% loss sounds clean.</p>
         <div class="table-scroll" tabindex="0" role="region" aria-label="Stream health table">
           <table class="heard">
@@ -319,7 +356,7 @@
         </div>
       </div>
       <div class="card">
-        <h3>Playout to the radio</h3>
+        <h3>Playout To The Radio</h3>
         <table class="plain"><caption class="sr-only">Playout to the radio</caption><tbody id="playout"></tbody></table>
       </div>
       <div class="card">
@@ -335,7 +372,7 @@
 
   <div class="modal" id="close-modal" hidden>
     <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-h" aria-describedby="close-d">
-      <h3 id="close-h">Before you close</h3>
+      <h3 id="close-h">Before You Close</h3>
       <p id="close-d">The app will now unlink the reflector, put the radio's mode back to how it was, and log out of the radio.</p>
       <p><strong>One step is yours:</strong> the radio stays in Terminal Mode until you take it out. On the radio, press <span class="key">MENU</span>, open <span class="key">DV GW</span> (page 2), and choose the option that returns it to normal operation. Until then the radio's own D-STAR features (DR mode, repeaters) won't work.</p>
       <div class="row end">

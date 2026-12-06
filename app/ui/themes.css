@@ -112,3 +112,23 @@
 }
 #search::placeholder { color: var(--muted); opacity: 1; }
 .picker .find .ref-info { margin-top: 10px; }
+
+/* ---------- Status page: items that need attention ---------- */
+.status-summary { margin: 0 0 12px; padding: 9px 14px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); }
+.status-summary.ok { background: var(--ok-bg); color: var(--ok); }
+.status-summary.warn { background: var(--warn-bg); color: var(--warn); }
+.status-summary:empty { display: none; }
+tr.attention td { background: var(--warn-bg); }
+tr.attention td:first-child { color: var(--text); font-weight: 600; border-left: 4px solid var(--warn); }
+.attn-v { color: var(--warn); font-weight: 600; }
+.fix { margin-top: 4px; font-size: 13px; color: var(--text); }
+
+/* ---------- longer help that opens on request ---------- */
+.help-more { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; }
+.help-more summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.help-more p, .help-more ul, .help-more ol { margin: 8px 0; }
+.help-more li { margin: 3px 0; }
+
+/* ---------- disclaimer and About ---------- */
+.disclaimer { padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); border-left: 4px solid var(--warn); font-size: 13px; }
+.about-links { display: flex; gap: 8px; flex-wrap: wrap; }

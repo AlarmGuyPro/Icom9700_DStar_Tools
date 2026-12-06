@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn replies_to_bytes_captured_from_an_ic9700() {
-        // Morgan's IC-9700, firmware 1.50, TO = /XRF030C.
+        // A real IC-9700, firmware 1.50, TO = /XRF030C.
         let presence =
             hex::decode("00040000000000004b5134574c5220204b5134574c5220204b5134574c522054")
                 .unwrap();

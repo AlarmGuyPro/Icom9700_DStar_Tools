@@ -280,9 +280,50 @@ function renderHeard() {
 setInterval(() => { renderNow(); renderChips(); }, 1000);
 
 // ---------- status ----------
-function row(k, v) {
-  return `<tr><td>${esc(k)}</td><td>${esc(v ?? "—")}</td></tr>`;
+// A table row. With help, the row is marked as needing attention and the
+// help (what to do about it) shows under the value.
+function row(k, v, help) {
+  if (!help) return `<tr><td>${esc(k)}</td><td>${esc(v ?? "—")}</td></tr>`;
+  return `<tr class="attention"><td>${esc(k)}</td><td><span class="attn-v"><span aria-hidden="true">⚠ </span>${esc(v ?? "—")}</span>` +
+    `<div class="fix"><b>What to do:</b> ${esc(help)}</div></td></tr>`;
 }
+// What to do when a status item isn't normal. Each returns null when it is.
+const statusHelp = {
+  connection(r) {
+    if (r.state === "failed") {
+      const d = r.detail || "";
+      if (/login|password|user/i.test(d)) return "The radio refused the login. On the Setup page, check the network user name and password match MENU › SET › Network › Network User1 on the radio, then connect again.";
+      if (/in use/i.test(d)) return "Another program is using the radio over the network (RS-BA1, wfview or a second copy of this app). Close it, wait 30 seconds, then connect again.";
+      return "The radio didn't answer. Check the radio is on, its LAN cable is plugged in, MENU › SET › Network › Network Control is ON, and the IP address on the Setup page matches the radio (Setup step 1). Then press Connect on the Listen page.";
+    }
+    if (r.state !== "connected" && r.state !== "connecting") return "Press Connect on the Listen page.";
+    return null;
+  },
+  mode(r) {
+    return r.state === "connected" && r.mode && r.mode !== "DV"
+      ? "The app sets the radio to DV when it connects. If it stays on another mode, press the radio's MODE key until DV shows, or disconnect and connect again."
+      : null;
+  },
+  terminal(r) {
+    return r.state === "connected" && r.terminal_mode === false
+      ? "On the radio, open MENU › DV GW and touch <<Terminal Mode>>. Setup step 4 lists the settings it needs first."
+      : null;
+  },
+  gateway(g, r) {
+    if (g.error) return "Another program on this computer is using UDP port 12345, 12346 or 40000 (often a second copy of this app, or another D-STAR program). Close it, then disconnect and connect again.";
+    return null;
+  },
+  reflector(f) {
+    if (f.state !== "failed") return null;
+    return "The reflector didn't answer. Try another module or reflector. For REF reflectors your callsign must be registered (Setup step 6). Also check this computer can reach the internet.";
+  },
+  frames(f) {
+    const playing = heard.some((h) => h.active && h.source === "reflector");
+    return f.state === "linked" && playing && !status.frames_to_radio
+      ? "Someone is talking but nothing reaches the radio. Check the radio is connected and in Terminal Mode, and that the radio's gateway address is this computer (Setup step 4)."
+      : null;
+  },
+};
 const chipSaid = {};
 function chip(id, kind, value) {
   const el = $(id);
@@ -345,7 +386,7 @@ function renderChips() {
   }
   box.hidden = !showTerm;
   box.classList.toggle("bad", t === false);
-  $("term-title").textContent = t === false ? "The radio is not in Terminal Mode yet" : "Now put the radio in Terminal Mode";
+  $("term-title").textContent = t === false ? "The Radio Is Not In Terminal Mode Yet" : "Now Put The Radio In Terminal Mode";
   $("term-detect").textContent = !radioOn
     ? "Do this once the radio has connected."
     : t === false
@@ -386,24 +427,31 @@ function renderStatus() {
     row("App version", appVersion),
     row("Radio", r.model || "IC-9700"),
     row("Firmware (entered in Setup)", settings?.firmware || "not entered"),
-    row("Connection", r.state + (r.detail ? ` (${r.detail})` : "")),
+    row("Connection", r.state + (r.detail ? ` (${r.detail})` : ""), statusHelp.connection(r)),
     row("Radio IP", r.ip),
-    row("Mode", r.mode),
+    row("Mode", r.mode, statusHelp.mode(r)),
     row("Frequency", r.frequency_hz ? (r.frequency_hz / 1e6).toFixed(4) + " MHz" : "not reported (normal in Terminal Mode)"),
-    row("Terminal Mode", r.state === "connected" ? termText(r.terminal_mode) : null),
+    row("Terminal Mode", r.state === "connected" ? termText(r.terminal_mode) : null, statusHelp.terminal(r)),
     row("Transmitting", r.transmitting == null ? null : r.transmitting ? "yes" : "no"),
   ].join("");
   const linkRows = [
-    row("Gateway", g.listening ? `listening on UDP 12345, 12346, 40000` : g.error || "not started (connect to the radio)"),
+    row("Gateway", g.listening ? `listening on UDP 12345, 12346, 40000` : g.error || "not started (connect to the radio)", statusHelp.gateway(g, r)),
     row("This PC's address for the radio", g.advertise_ip || pcIp),
     row("Radio has checked in", g.radio_registered ? `yes (${g.radio_call || ""})` : "not yet (it does when you key up; listening works without it)"),
     row("Reflector", f.name ? `${f.name} ${f.module}` : "none"),
-    row("State", f.state + (f.detail ? ` (${f.detail})` : "")),
+    row("State", f.state + (f.detail ? ` (${f.detail})` : ""), statusHelp.reflector(f)),
     row("Protocol", f.protocol === "dplus" ? "DPlus (REF)" : f.protocol === "dextra" ? "DExtra (XRF/XLX)" : null),
     row("Address", f.address ? `${f.host} (${f.address})` : null),
     row("Linked since", f.linked_since_unix ? new Date(f.linked_since_unix * 1000).toLocaleString() : null),
-    row("Voice frames sent to the radio", status.frames_to_radio),
+    row("Voice frames sent to the radio", status.frames_to_radio, statusHelp.frames(f)),
   ].join("");
+  // A one-line summary at the top of the Status page.
+  const issues = (radioRows + linkRows).split('class="attention"').length - 1;
+  const sum = $("status-summary");
+  sum.className = "status-summary " + (issues ? "warn" : "ok");
+  sum.textContent = issues
+    ? `${issues} ${issues === 1 ? "item needs" : "items need"} attention. What to do is shown under ${issues === 1 ? "it" : "each one"}, marked ⚠.`
+    : "Everything looks normal.";
   document.querySelectorAll(".status-radio").forEach((el) => { el.innerHTML = radioRows; });
   document.querySelectorAll(".status-link").forEach((el) => { el.innerHTML = linkRows; });
   const sets = Object.entries(r.settings || {});
@@ -730,7 +778,7 @@ function renderSteps() {
   const reached = r.state === "connected" || /answered/.test(r.detail || "");
   const loginBad = r.state === "failed" && /login|in use/.test(r.detail || "");
   const steps = [
-    step("1. Give the radio a fixed network address",
+    step("1. Give The Radio A Fixed Network Address",
       reached ? "ok" : r.state === "failed" && !loginBad ? "bad" : "",
       `<ul>
         <li>Either set it on the radio: <span class="path">MENU › SET › Network › DHCP</span> = <b>OFF</b>, then set <span class="path">IP Address</span>, <span class="path">Subnet Mask</span> and <span class="path">Default Gateway</span> to suit your network.</li>
@@ -740,7 +788,7 @@ function renderSteps() {
         <li>Connect the radio's LAN port to your network.</li>
         ${r.state === "failed" && !loginBad ? `<li class="msg bad">${esc(r.detail || "")}</li>` : ""}
       </ul>`),
-    step("2. Turn on network control",
+    step("2. Turn On Network Control",
       r.state === "connected" ? "ok" : loginBad ? "bad" : "",
       `<ul>
         <li><span class="path">MENU › SET › Network › Network Control</span> = <b>ON</b>.</li>
@@ -748,10 +796,10 @@ function renderSteps() {
         <li>Close RS-BA1, wfview or anything else using the radio over the network; the radio allows one at a time.</li>
         ${loginBad ? `<li class="msg bad">${esc(r.detail || "")}</li>` : ""}
       </ul>`),
-    step("3. DV mode (the app does this)",
+    step("3. DV Mode (The App Does This)",
       r.mode === "DV" ? "ok" : r.state === "connected" ? "warn" : "",
       `<ul><li>The app switches the radio to DV when it connects, and back to the previous mode when it closes. Nothing to do.</li></ul>`),
-    step("4. Terminal Mode with the Internal Gateway",
+    step("4. Terminal Mode With The Internal Gateway",
       r.terminal_mode === true ? "ok" : r.terminal_mode === false ? "bad" : g.listening ? "warn" : "",
       `<ul>
         <li><span class="path">MENU › DV GW</span> (on page 2 of the menu).</li>
@@ -762,14 +810,14 @@ function renderSteps() {
         <li>Back on the DV GW screen, touch <b>&lt;&lt;Terminal Mode&gt;&gt;</b>. This is a button that switches the radio into Terminal Mode, not a status line. The radio's display then shows <b>Terminal Mode (Int)</b> under FROM.</li>
         <li>The app turns this step green once it sees the radio is in Terminal Mode (it notices within a few seconds of connecting).</li>
       </ul>`),
-    step("5. Let the radio reach this computer",
+    step("5. Let The Radio Reach This Computer",
       g.listening ? "ok" : g.error ? "bad" : "",
       `<ul>
         <li>Allow the app through this computer's firewall on <b>private</b> networks (Windows and macOS ask the first time). The radio uses UDP ports 12345, 12346 and 40000.</li>
         <li>Close any other D-STAR gateway program on this computer; only one program can use those ports.</li>
         ${g.error ? `<li class="msg bad">${esc(g.error)}</li>` : ""}
       </ul>`),
-    step("6. Callsign registered for REF reflectors",
+    step("6. Callsign Registered For REF Reflectors",
       f.state === "linked" && f.protocol === "dplus" ? "ok" : f.state === "failed" && f.protocol === "dplus" ? "bad" : "",
       `<ul>
         <li>REF reflectors only accept registered callsigns. If yours isn't, register it once at <b>regist.dstargateway.org</b>. XRF and XLX reflectors don't need this.</li>
@@ -885,6 +933,7 @@ let appVersion = "";
   await loadDirectory();
   const snap = await invoke("get_snapshot");
   appVersion = snap.app_version;
+  $("about-version").textContent = appVersion ? "version " + appVersion : "";
   status = snap.status;
   heard = snap.heard;
   renderStatus();
@@ -929,6 +978,11 @@ async function checkUpdate() {
   $("update-version").textContent = update.version;
   $("update-bar").hidden = false;
   announce(`Version ${update.version} of the app is available.`);
+}
+// About: links open in the browser through the app (project pages only).
+const PROJECT = "https://github.com/AlarmGuyPro/Icom9700_DStar_Tools/";
+for (const [id, path] of [["btn-project", ""], ["btn-licence", "blob/main/LICENSE"], ["btn-issues", "issues"]]) {
+  $(id).addEventListener("click", () => invoke("open_release", { url: PROJECT + path }).catch(() => {}));
 }
 $("btn-update").addEventListener("click", () => { if (update) invoke("open_release", { url: update.url }).catch(() => {}); });
 $("btn-update-later").addEventListener("click", () => {
