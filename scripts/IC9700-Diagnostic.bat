@@ -4,17 +4,19 @@ setlocal
 cd /d "%~dp0"
 title IC-9700 diagnostic
 if exist settings.cmd call settings.cmd
-rem Test-build defaults: press Enter to keep them.
-if "%RADIO_IP%"=="" (
-  set "RADIO_IP=192.168.50.57"
-  set /p RADIO_IP=Radio IP address [192.168.50.57]: 
-)
-if "%ICOM_USER%"=="" (
-  set "ICOM_USER=KQ4WLR"
-  set /p ICOM_USER=Radio network user name [KQ4WLR]: 
-)
+rem Asked once, then kept in settings.cmd next to this file.
+:askip
+if "%RADIO_IP%"=="" set /p RADIO_IP=Radio IP address: 
+if "%RADIO_IP%"=="" goto askip
+:askuser
+if "%ICOM_USER%"=="" set /p ICOM_USER=Radio network user name: 
+if "%ICOM_USER%"=="" goto askuser
+:askcall
+if "%ICOM_CALLSIGN%"=="" set /p ICOM_CALLSIGN=Your callsign: 
+if "%ICOM_CALLSIGN%"=="" goto askcall
 > settings.cmd echo set "RADIO_IP=%RADIO_IP%"
 >> settings.cmd echo set "ICOM_USER=%ICOM_USER%"
+>> settings.cmd echo set "ICOM_CALLSIGN=%ICOM_CALLSIGN%"
 set /p ICOM_PASSWORD=Radio network password (not saved): 
 set "REFL=REF030"
 set "MODULE=C"

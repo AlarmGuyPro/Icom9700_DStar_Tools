@@ -96,8 +96,8 @@ enum Cmd {
         /// Module to ask for.
         #[arg(long, default_value = "C")]
         module: char,
-        /// Your callsign for the link requests.
-        #[arg(long = "link-callsign", default_value = "KQ4WLR")]
+        /// Your callsign for the link requests (or set ICOM_CALLSIGN).
+        #[arg(long = "link-callsign", env = "ICOM_CALLSIGN")]
         link_callsign: String,
     },
     /// Replay a capture.jsonl from an earlier run and print stream health.
@@ -107,13 +107,13 @@ enum Cmd {
 #[derive(Args, Clone)]
 pub struct RadioArgs {
     /// The radio's IP address (MENU > SET > Network > IP Address).
-    #[arg(long, default_value = "192.168.50.57")]
+    #[arg(long)]
     pub radio_ip: Ipv4Addr,
     /// Control port (MENU > SET > Network > Control Port (UDP)).
     #[arg(long, default_value_t = 50001)]
     pub control_port: u16,
     /// Network user name (MENU > SET > Network > Network User1).
-    #[arg(long, env = "ICOM_USER", default_value = "KQ4WLR")]
+    #[arg(long, env = "ICOM_USER")]
     pub user: String,
     /// Network password. Safer to set the ICOM_PASSWORD environment variable.
     #[arg(long, env = "ICOM_PASSWORD", hide_env_values = true)]
@@ -132,8 +132,8 @@ pub struct RadioArgs {
 
 #[derive(Args, Clone)]
 pub struct TerminalArgs {
-    /// Your callsign, used in the gateway fields of the replies.
-    #[arg(long, default_value = "KQ4WLR")]
+    /// Your callsign, used in the gateway fields of the replies (or set ICOM_CALLSIGN).
+    #[arg(long, env = "ICOM_CALLSIGN")]
     pub callsign: String,
     /// Only answer this radio. Defaults to --radio-ip when that is given.
     #[arg(long)]
@@ -167,8 +167,8 @@ pub struct ReflectorArgs {
     /// Module letter you appear as on the reflector.
     #[arg(long, default_value = "B")]
     pub local_module: char,
-    /// Your callsign for the link.
-    #[arg(long = "link-callsign", default_value = "KQ4WLR")]
+    /// Your callsign for the link (or set ICOM_CALLSIGN).
+    #[arg(long = "link-callsign", env = "ICOM_CALLSIGN")]
     pub link_callsign: String,
 }
 

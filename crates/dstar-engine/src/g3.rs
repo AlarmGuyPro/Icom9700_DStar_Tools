@@ -89,6 +89,7 @@ pub enum G3Event {
 pub struct G3Handle {
     dv: Arc<UdpSocket>,
     radio: Arc<Mutex<Option<Ipv4Addr>>>,
+    only: Arc<std::sync::Mutex<Option<Ipv4Addr>>>,
     capture: Capture,
 }
 
@@ -105,6 +106,18 @@ impl G3Handle {
 
     pub async fn radio(&self) -> Option<Ipv4Addr> {
         *self.radio.lock().await
+    }
+
+    /// Sets the radio to send to before it has registered.
+    pub async fn set_radio(&self, ip: Ipv4Addr) {
+        *self.radio.lock().await = Some(ip);
+    }
+
+    /// Accepts packets from this radio only, from now on. Anything else
+    /// on the network is ignored, so no one else can talk through the
+    /// gateway with your callsign.
+    pub fn allow_only(&self, ip: Ipv4Addr) {
+        *self.only.lock().unwrap() = Some(ip);
     }
 }
 
@@ -139,6 +152,7 @@ pub async fn start(
     let handle = G3Handle {
         dv: dv.clone(),
         radio: Arc::new(Mutex::new(cfg.radio_ip)),
+        only: Arc::new(std::sync::Mutex::new(cfg.radio_ip)),
         capture: capture.clone(),
     };
     let server = Server {
@@ -146,6 +160,7 @@ pub async fn start(
         capture,
         events: tx,
         radio: handle.radio.clone(),
+        only: handle.only.clone(),
     };
     tokio::spawn(server.run(presence, config, dv));
     Ok((handle, rx))
@@ -174,6 +189,7 @@ struct Server {
     capture: Capture,
     events: mpsc::Sender<G3Event>,
     radio: Arc<Mutex<Option<Ipv4Addr>>>,
+    only: Arc<std::sync::Mutex<Option<Ipv4Addr>>>,
 }
 
 impl Server {
@@ -222,7 +238,7 @@ impl Server {
     }
 
     fn allowed(&self, from: SocketAddr) -> bool {
-        match (self.cfg.radio_ip, from) {
+        match (*self.only.lock().unwrap(), from) {
             (Some(want), SocketAddr::V4(f)) => *f.ip() == want,
             (Some(_), _) => false,
             (None, _) => true,
@@ -420,7 +436,7 @@ mod tests {
 
     #[test]
     fn replies_to_bytes_captured_from_an_ic9700() {
-        // Morgan's IC-9700, firmware 1.50, TO = /XRF030C.
+        // A real IC-9700, firmware 1.50, TO = /XRF030C.
         let presence =
             hex::decode("00040000000000004b5134574c5220204b5134574c5220204b5134574c522054")
                 .unwrap();
@@ -454,7 +470,7 @@ mod tests {
             radio_ip: None,
             sniff_ports: vec![],
         };
-        let Ok((_h, mut events)) = start(cfg, Capture::disabled()).await else {
+        let Ok((h, mut events)) = start(cfg, Capture::disabled()).await else {
             eprintln!("ports busy, skipping");
             return;
         };
@@ -475,5 +491,27 @@ mod tests {
             events.recv().await,
             Some(G3Event::Presence { .. })
         ));
+
+        // Once the radio's address is set, nobody else is listened to.
+        h.allow_only(Ipv4Addr::new(127, 0, 0, 9));
+        let mut dsvt = b"DSVT".to_vec();
+        dsvt.resize(56, 0);
+        radio.send_to(&dsvt, ("127.0.0.1", DV_PORT)).await.unwrap();
+        radio
+            .send_to(&req, ("127.0.0.1", PRESENCE_PORT))
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let ev = tokio::time::timeout(Duration::from_secs(2), events.recv())
+                .await
+                .unwrap();
+            assert!(matches!(ev, Some(G3Event::Ignored { .. })), "{ev:?}");
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), radio.recv_from(&mut buf))
+                .await
+                .is_err(),
+            "no reply to a stranger"
+        );
     }
 }

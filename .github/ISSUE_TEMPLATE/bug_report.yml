@@ -1,0 +1,38 @@
+name: Problem report
+description: Something doesn't work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please don't post your radio's network password. The diagnostics zip never contains it.
+        For a security problem, use the Security tab instead (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown on the Status page under App And Radio.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: IC-9700 firmware version
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: diag
+    attributes:
+      label: Diagnostics
+      description: On the Debug page press Download Diagnostics and attach the zip here.

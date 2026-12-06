@@ -6,9 +6,12 @@
 //! short buffer (`PREFILL`) and hands out exactly one frame every 20 ms,
 //! by frame number:
 //!
-//! * a frame that hasn't arrived when it is due is replaced by AMBE
+//! * a frame that is lost (later ones have arrived) is replaced by AMBE
 //!   silence, with the right sync or filler slow data, so the radio's
 //!   frame counter and superframe sync stay intact;
+//! * if nothing newer has arrived yet, playback waits a frame instead, so
+//!   a sender whose clock runs slow doesn't cause a steady trickle of
+//!   silence and dropped frames;
 //! * a frame that arrives after its slot has passed is dropped;
 //! * if the stream stops without an end frame, an end frame is sent after
 //!   `STALL_END`, so the radio stops receiving cleanly;
@@ -39,12 +42,16 @@ pub const AMBE_SILENCE: [u8; 9] = [0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x6
 /// Slow-data filler (0x66 0x66 0x66, scrambled).
 pub const SLOW_FILLER: [u8; 3] = [0x16, 0x29, 0xF5];
 
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct PlayoutStats {
     pub played: u64,
     pub filled: u64,
     pub late: u64,
     pub skipped: u64,
+    /// Streams that arrived while another was playing.
+    pub waited: u64,
+    /// Times playback waited 20 ms for a frame that was on its way.
+    pub stretched: u64,
 }
 
 struct Active {
@@ -79,8 +86,25 @@ impl Playout {
     }
 
     /// A stream header. Sent at once (5 times, as xlxd does for G3).
+    ///
+    /// While another stream is still arriving, the new one waits, as on a
+    /// repeater: first come, first served. Reflectors often send the same
+    /// transmission twice a few milliseconds apart (by two routes), and
+    /// cutting into a stream the radio is receiving makes it think a
+    /// second station is calling it, so it beeps and tries to answer.
+    /// The waiting stream joins (header and all) if it is still going
+    /// when this one ends.
     pub fn header(&mut self, stream_id: u16, header: &Header, now: Instant) {
         if self.cur.as_ref().is_some_and(|a| a.stream_id == stream_id) {
+            return;
+        }
+        if self
+            .cur
+            .as_ref()
+            .is_some_and(|a| !a.ended && now.duration_since(a.last_rx) < STALL_END)
+        {
+            self.last_header = Some((stream_id, header.clone()));
+            self.stats.waited += 1;
             return;
         }
         self.finish();
@@ -168,6 +192,15 @@ impl Playout {
                         // drifting, and wait to see whether it resumes.
                         a.start += FRAME;
                         a.holding = true;
+                        break;
+                    }
+                    None if a.buf.is_empty() => {
+                        // Still arriving, just not this frame yet: the
+                        // sender's clock runs a little slow, or this one is
+                        // a few ms late. Wait one frame rather than play
+                        // silence and then throw the real frame away.
+                        a.start += FRAME;
+                        self.stats.stretched += 1;
                         break;
                     }
                     None => {
@@ -405,15 +438,123 @@ mod tests {
     }
 
     #[test]
-    fn new_header_ends_the_current_stream() {
+    fn new_header_ends_a_stream_that_went_quiet() {
         let t0 = Instant::now();
         let mut p = Playout::new();
         p.header(7, &header(), t0);
         p.voice(v(0, false), t0);
         p.poll(t0 + Duration::from_millis(100));
-        p.header(8, &header(), t0 + Duration::from_millis(110));
-        let out = p.poll(t0 + Duration::from_millis(110));
+        let later = t0 + STALL_END + Duration::from_millis(10);
+        p.header(8, &header(), later);
+        let out = p.poll(later);
+        assert!(out
+            .iter()
+            .any(|b| matches!(Dsvt::parse(b), Some(Dsvt::Header { .. }))));
+    }
+
+    fn voice_ids(out: &[Vec<u8>]) -> Vec<u16> {
+        out.iter()
+            .filter_map(|b| match Dsvt::parse(b) {
+                Some(Dsvt::Voice { voice, .. }) => Some(voice.stream_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn vs(id: u16, seq: u8, last: bool) -> DsvtVoice {
+        let mut x = v(seq, last);
+        x.stream_id = id;
+        x
+    }
+
+    #[test]
+    fn a_sender_with_a_slow_clock_plays_without_gaps() {
+        // 300 frames arriving every 21 ms instead of 20: 300 ms of drift.
+        let t0 = Instant::now();
+        let mut p = Playout::new();
+        p.header(7, &header(), t0);
+        let mut out = vec![];
+        let mut t = t0;
+        let mut next_rx = t0;
+        let mut i = 0u32;
+        while t < t0 + Duration::from_secs(8) {
+            while i < 300 && next_rx <= t {
+                p.voice(v((i % 21) as u8, i == 299), next_rx);
+                i += 1;
+                next_rx += Duration::from_millis(21);
+            }
+            out.extend(p.poll(t));
+            t += Duration::from_millis(5);
+        }
         let got = played(&out);
-        assert!(got.last().unwrap().2);
+        assert_eq!(got.len(), 300);
+        assert_eq!(p.stats.filled, 0, "no silence put in");
+        assert_eq!(p.stats.late, 0, "no real frame thrown away");
+        assert!(got[299].2);
+    }
+
+    #[test]
+    fn a_second_stream_waits_for_the_first() {
+        let t0 = Instant::now();
+        let mut p = Playout::new();
+        let mut out = vec![];
+        let mut t = t0;
+        p.header(7, &header(), t);
+        // Stream 8 (the same talk by another route) starts 40 ms later.
+        for i in 0..30u8 {
+            p.voice(vs(7, i % 21, i == 29), t);
+            if i == 2 {
+                p.header(8, &header(), t);
+            }
+            if i >= 2 {
+                p.voice(vs(8, (i - 2) % 21, false), t);
+            }
+            out.extend(p.poll(t));
+            t += FRAME;
+        }
+        while t < t0 + Duration::from_secs(1) {
+            t += Duration::from_millis(5);
+            out.extend(p.poll(t));
+        }
+        let headers = out
+            .iter()
+            .filter(|b| matches!(Dsvt::parse(b), Some(Dsvt::Header { .. })))
+            .count();
+        assert_eq!(
+            headers, 5,
+            "only the first stream's header reached the radio"
+        );
+        let ids = voice_ids(&out);
+        assert!(ids.iter().all(|i| *i == 7));
+        assert_eq!(ids.len(), 30);
+        assert_eq!(p.stats.waited, 1);
+    }
+
+    #[test]
+    fn a_waiting_stream_joins_when_the_first_ends() {
+        let t0 = Instant::now();
+        let mut p = Playout::new();
+        let mut out = vec![];
+        let mut t = t0;
+        p.header(7, &header(), t);
+        p.voice(vs(7, 0, false), t);
+        p.header(8, &header(), t);
+        p.voice(vs(7, 1, true), t);
+        out.extend(p.poll(t));
+        for i in 0..40u8 {
+            t += FRAME;
+            p.voice(vs(8, i % 21, i == 39), t);
+            out.extend(p.poll(t));
+        }
+        while t < t0 + Duration::from_secs(2) {
+            t += Duration::from_millis(5);
+            out.extend(p.poll(t));
+        }
+        let ids = voice_ids(&out);
+        assert!(
+            ids.contains(&8),
+            "the second talker is heard after the first"
+        );
+        assert!(ids.last() == Some(&8));
     }
 }

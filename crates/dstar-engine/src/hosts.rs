@@ -85,6 +85,11 @@ impl HostBook {
         self.entries.is_empty()
     }
 
+    /// Every reflector name, in order.
+    pub fn names(&self) -> impl Iterator<Item = &String> {
+        self.entries.keys()
+    }
+
     pub fn get(&self, name: &str) -> &[String] {
         self.entries
             .get(&name.to_ascii_uppercase())

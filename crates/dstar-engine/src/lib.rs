@@ -19,14 +19,28 @@
 pub mod callsign;
 pub mod capture;
 pub mod dextra;
+pub mod directory;
 pub mod dplus;
 pub mod dstar;
 pub mod g3;
+pub mod guide;
 pub mod health;
 pub mod hosts;
 pub mod icom;
+pub mod linker;
+pub mod lookup;
 pub mod net;
 pub mod playout;
+pub mod replay;
+pub mod service;
 pub mod streams;
 
 pub use callsign::Callsign;
+
+/// Upper-case hex with spaces between bytes, for logs.
+pub fn hexfmt(b: &[u8]) -> String {
+    b.iter()
+        .map(|x| format!("{x:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}

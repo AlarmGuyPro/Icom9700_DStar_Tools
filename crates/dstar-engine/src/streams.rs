@@ -19,6 +19,8 @@ pub enum StreamEvent {
         header: Option<Header>,
         crc_ok: bool,
     },
+    /// The stream's text message, once all of it has arrived.
+    Text { stream_id: u16, text: String },
     End {
         stream_id: u16,
         header: Option<Header>,
@@ -30,6 +32,7 @@ pub enum StreamEvent {
 
 struct Active {
     header: Option<Header>,
+    text_sent: Option<String>,
     health: StreamHealth,
     slow: SlowDataDecoder,
 }
@@ -63,6 +66,7 @@ impl StreamTracker {
             });
             Active {
                 header,
+                text_sent: None,
                 health: StreamHealth::new(now),
                 slow: SlowDataDecoder::new(),
             }
@@ -78,6 +82,15 @@ impl StreamTracker {
             Dsvt::Voice { voice, .. } => {
                 a.health.on_voice(voice.seq, voice.last, now);
                 a.slow.push(voice.seq, &voice.slow_data);
+                if let Some(t) = a.slow.text() {
+                    if a.text_sent.as_deref() != Some(t.as_str()) {
+                        a.text_sent = Some(t.clone());
+                        events.push(StreamEvent::Text {
+                            stream_id: id,
+                            text: t,
+                        });
+                    }
+                }
                 if voice.last {
                     let a = self.active.remove(&id).expect("present");
                     events.push(end(id, a, false));

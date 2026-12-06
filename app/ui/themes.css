@@ -1,0 +1,134 @@
+/* Colour themes. Each one has a light and a dark version; the theme
+   buttons in the header (light, auto, dark) pick between them, and
+   data-mode on <html> says which one is in use. "Blue" is the default
+   palette in style.css. "High contrast" uses black, white and strong
+   colours with thicker borders, for low vision. */
+
+:root[data-palette="teal"][data-mode="light"] {
+  --bg: #eaf4f3; --card-2: #f2f8f7; --line: #d3e4e2;
+  --accent: #0b6e69; --accent-2: #1d5f99;
+  --head-1: #0b2624; --head-2: #12514c;
+}
+:root[data-palette="teal"][data-mode="dark"] {
+  --bg: #091413; --card: #10201f; --card-2: #162a28; --line: #23403d;
+  --accent: #3cc4b7; --accent-2: #6fb3f0; --accent-text: #04110f;
+  --head-1: #061514; --head-2: #0f3b37;
+}
+
+:root[data-palette="green"][data-mode="light"] {
+  --bg: #edf4ea; --card-2: #f4f8f2; --line: #d8e5d3;
+  --accent: #2b6e1f; --accent-2: #0f6e5c;
+  --head-1: #13240d; --head-2: #2a5120;
+}
+:root[data-palette="green"][data-mode="dark"] {
+  --bg: #0c130a; --card: #141f11; --card-2: #1a2916; --line: #2a3d24;
+  --accent: #7fd06a; --accent-2: #4fc7ad; --accent-text: #0a1407;
+  --head-1: #0a1407; --head-2: #23421b;
+}
+
+:root[data-palette="purple"][data-mode="light"] {
+  --bg: #f1eef8; --card-2: #f7f5fb; --line: #e1dbef;
+  --accent: #6236b8; --accent-2: #a02b7d;
+  --head-1: #1c1233; --head-2: #432a7a;
+}
+:root[data-palette="purple"][data-mode="dark"] {
+  --bg: #100c19; --card: #1a1426; --card-2: #221a31; --line: #352a4a;
+  --accent: #b49bf7; --accent-2: #f08ccf; --accent-text: #120a22;
+  --head-1: #0f0a1c; --head-2: #35215f;
+}
+
+:root[data-palette="amber"][data-mode="light"] {
+  --bg: #f8f1ea; --card-2: #fbf7f2; --line: #ece0d2;
+  --accent: #a3460f; --accent-2: #7a5a00;
+  --head-1: #2a150a; --head-2: #6a2f0e;
+}
+:root[data-palette="amber"][data-mode="dark"] {
+  --bg: #15100b; --card: #201912; --card-2: #2a2118; --line: #403326;
+  --accent: #f5a05a; --accent-2: #e8c34f; --accent-text: #1a0d03;
+  --head-1: #170c05; --head-2: #522710;
+}
+
+:root[data-palette="slate"][data-mode="light"] {
+  --bg: #eef0f2; --card-2: #f5f6f7; --line: #dcdfe3;
+  --accent: #3b4b5e; --accent-2: #2f5f73;
+  --head-1: #1a1f26; --head-2: #3a4552;
+}
+:root[data-palette="slate"][data-mode="dark"] {
+  --bg: #0f1114; --card: #181b20; --card-2: #1f2329; --line: #313740;
+  --accent: #b5c3d4; --accent-2: #8fc6d6; --accent-text: #0f1114;
+  --head-1: #0c0e11; --head-2: #2b333d;
+}
+
+:root[data-palette="contrast"][data-mode="light"] {
+  --bg: #ffffff; --card: #ffffff; --card-2: #f0f0f0; --text: #000000; --muted: #222222; --line: #000000;
+  --accent: #0030b0; --accent-2: #00553a; --accent-text: #ffffff;
+  --ok: #005c1f; --ok-bg: #d8f5df; --warn: #6b3500; --warn-bg: #ffe9c4; --bad: #a00000; --bad-bg: #ffdada;
+  --idle: #555555; --talk: #7a3d00; --talk-bg: #ffe9c4;
+  --head-1: #000000; --head-2: #000000; --shadow: none;
+}
+:root[data-palette="contrast"][data-mode="dark"] {
+  --bg: #000000; --card: #000000; --card-2: #141414; --text: #ffffff; --muted: #e6e6e6; --line: #ffffff;
+  --accent: #ffd400; --accent-2: #5ee0ff; --accent-text: #000000;
+  --ok: #6dff8e; --ok-bg: #002a10; --warn: #ffd400; --warn-bg: #2e2600; --bad: #ff8a8a; --bad-bg: #330000;
+  --idle: #b3b3b3; --talk: #ffd400; --talk-bg: #2e2600;
+  --head-1: #000000; --head-2: #000000; --shadow: none;
+}
+:root[data-palette="contrast"] .card,
+:root[data-palette="contrast"] .chip { border-width: 2px; }
+:root[data-palette="contrast"] .top { border-bottom: 2px solid #ffffff; }
+:root[data-palette="contrast"] .brand b,
+:root[data-palette="contrast"] .logo { color: #ffd400; }
+:root[data-palette="contrast"] .tab,
+:root[data-palette="contrast"] .theme button,
+:root[data-palette="contrast"] .zoom button { color: #ffffff; }
+:root[data-palette="contrast"] .tab.active { text-decoration: underline; text-underline-offset: 4px; }
+:root[data-palette="contrast"] :focus-visible { outline: 3px solid var(--accent); }
+:root[data-palette="contrast"] .top :focus-visible { outline-color: #ffd400; }
+:root[data-palette="contrast"] input::placeholder { color: var(--muted); }
+
+/* ---------- colour picker in the header ---------- */
+.palette select {
+  font: inherit; font-size: 12px; color: #fff; background: rgba(255, 255, 255, .08);
+  border: 0; border-radius: 8px; padding: 5px 8px; cursor: pointer;
+}
+.palette select:hover { background: rgba(255, 255, 255, .14); }
+.palette option { color: #142033; background: #ffffff; }
+
+/* ---------- reflector picker: one card per section ---------- */
+.picker .panel { border-top: 4px solid var(--accent); padding-top: 12px; }
+.picker .panel h3 { color: var(--accent); }
+.picker .panel .picks { margin-bottom: 0; }
+.picker .panel > .muted.small:empty { display: none; }
+
+/* Find a reflector stands out: tinted card, big search box. */
+.picker .find { background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
+.picker .find h3 { font-size: 16px; }
+.picker .find label { cursor: pointer; }
+.find-icon { font-size: 1.2em; }
+.picker .find .hint { margin: 0 0 8px; color: var(--text); font-size: 13px; }
+#search {
+  width: 100%; font-size: 15px; padding: 9px 12px; border-radius: 8px;
+  border: 2px solid var(--accent); background: var(--card); color: var(--text);
+}
+#search::placeholder { color: var(--muted); opacity: 1; }
+.picker .find .ref-info { margin-top: 10px; }
+
+/* ---------- Status page: items that need attention ---------- */
+.status-summary { margin: 0 0 12px; padding: 9px 14px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); }
+.status-summary.ok { background: var(--ok-bg); color: var(--ok); }
+.status-summary.warn { background: var(--warn-bg); color: var(--warn); }
+.status-summary:empty { display: none; }
+tr.attention td { background: var(--warn-bg); }
+tr.attention td:first-child { color: var(--text); font-weight: 600; border-left: 4px solid var(--warn); }
+.attn-v { color: var(--warn); font-weight: 600; }
+.fix { margin-top: 4px; font-size: 13px; color: var(--text); }
+
+/* ---------- longer help that opens on request ---------- */
+.help-more { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; }
+.help-more summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.help-more p, .help-more ul, .help-more ol { margin: 8px 0; }
+.help-more li { margin: 3px 0; }
+
+/* ---------- disclaimer and About ---------- */
+.disclaimer { padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); border-left: 4px solid var(--warn); font-size: 13px; }
+.about-links { display: flex; gap: 8px; flex-wrap: wrap; }

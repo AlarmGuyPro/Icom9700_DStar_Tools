@@ -33,7 +33,7 @@ async fn fake_radio(control: UdpSocket, civ_sock: UdpSocket) {
                     (LOGIN_SIZE, _) => {
                         // A real IC-9700 ignores a tracked packet with seq 0.
                         assert_ne!(h.seq, 0, "login must not use seq 0");
-                        assert_eq!(&d[0x40..0x40 + 6], passcode("morgan").as_slice());
+                        assert_eq!(&d[0x40..0x40 + 8], passcode("operator").as_slice());
                         assert_eq!(&d[0x50..0x50 + 6], passcode("secret").as_slice());
                         let mut r = reply(LOGIN_RESPONSE_SIZE, 0, h.sent_id);
                         r[0x1a..0x1c].copy_from_slice(&d[0x1a..0x1c]);
@@ -109,7 +109,7 @@ async fn logs_in_and_talks_civ() {
     let mut radio = connect(
         RadioConfig {
             radio: SocketAddrV4::new([127, 0, 0, 1].into(), port),
-            username: "morgan".into(),
+            username: "operator".into(),
             password: "secret".into(),
             client_name: "test".into(),
             request_audio: false,

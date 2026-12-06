@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::capture::{Capture, Dir};
-use crate::dstar::{Dsvt, DsvtVoice};
+use crate::dstar::{Dsvt, DsvtVoice, Header};
 use crate::streams::{StreamEvent, StreamTracker};
 use crate::Callsign;
 
@@ -93,12 +93,30 @@ pub fn classify(d: &[u8]) -> Reply {
 
 pub struct DExtraHandle {
     stop: mpsc::Sender<()>,
+    tx: mpsc::Sender<TxPacket>,
     pub events: mpsc::Receiver<DExtraEvent>,
 }
 
+/// Something to send to the reflector: your transmission, already
+/// addressed to it (see `crate::linker::reflector_header`).
+#[derive(Debug, Clone)]
+pub enum TxPacket {
+    Header { stream_id: u16, header: Header },
+    Voice(DsvtVoice),
+}
+
 impl DExtraHandle {
-    pub(crate) fn new(stop: mpsc::Sender<()>, events: mpsc::Receiver<DExtraEvent>) -> Self {
-        Self { stop, events }
+    pub(crate) fn new(
+        stop: mpsc::Sender<()>,
+        tx: mpsc::Sender<TxPacket>,
+        events: mpsc::Receiver<DExtraEvent>,
+    ) -> Self {
+        Self { stop, tx, events }
+    }
+
+    /// Queues a packet for the reflector. Dropped if the link is backed up.
+    pub fn send(&self, p: TxPacket) {
+        let _ = self.tx.try_send(p);
     }
 
     /// Unlinks and stops.
@@ -130,13 +148,19 @@ pub async fn bind_client_socket() -> std::io::Result<UdpSocket> {
 pub async fn link(cfg: DExtraConfig, capture: Capture) -> std::io::Result<DExtraHandle> {
     let sock = bind_client_socket().await?;
     let (stop_tx, stop_rx) = mpsc::channel(1);
+    let (tx_tx, tx_rx) = mpsc::channel(256);
     let (ev_tx, ev_rx) = mpsc::channel(1024);
     info!(reflector = %cfg.reflector, module = %cfg.module, server = %cfg.server, "linking (DExtra)");
-    tokio::spawn(run(cfg, sock, capture, ev_tx, stop_rx));
-    Ok(DExtraHandle {
-        stop: stop_tx,
-        events: ev_rx,
-    })
+    tokio::spawn(run(cfg, sock, capture, ev_tx, stop_rx, tx_rx));
+    Ok(DExtraHandle::new(stop_tx, tx_tx, ev_rx))
+}
+
+/// A DExtra packet for something we transmit.
+pub fn encode_tx(p: &TxPacket) -> Vec<u8> {
+    match p {
+        TxPacket::Header { stream_id, header } => Dsvt::header_packet(*stream_id, header),
+        TxPacket::Voice(v) => Dsvt::voice_packet(v),
+    }
 }
 
 async fn run(
@@ -145,6 +169,7 @@ async fn run(
     capture: Capture,
     events: mpsc::Sender<DExtraEvent>,
     mut stop: mpsc::Receiver<()>,
+    mut tx: mpsc::Receiver<TxPacket>,
 ) {
     let send = |p: Vec<u8>| {
         capture.record("dextra", Dir::Tx, cfg.server, &p);
@@ -221,6 +246,11 @@ async fn run(
                 if linked && now.duration_since(last_heard) > REFLECTOR_TIMEOUT {
                     linked = false;
                     let _ = events.send(DExtraEvent::Lost("no packets from the reflector for 30 s, relinking".into())).await;
+                }
+            }
+            Some(p) = tx.recv() => {
+                if linked {
+                    send(encode_tx(&p)).await;
                 }
             }
             _ = stop.recv() => {

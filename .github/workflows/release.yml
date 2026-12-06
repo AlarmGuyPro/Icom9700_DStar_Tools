@@ -1,0 +1,83 @@
+name: Release
+
+# Builds the installers for every platform and puts them on a draft
+# GitHub release. Nothing is published until the draft is reviewed and
+# published by hand on the Releases page.
+#
+# Start it by pushing a version tag (git tag v1.0.0 && git push origin v1.0.0)
+# or from the Actions tab with "Run workflow".
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  installers:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            args: ""
+          - name: macOS (Intel and Apple silicon)
+            os: macos-latest
+            args: "--target universal-apple-darwin"
+          - name: Linux
+            os: ubuntu-22.04
+            args: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libdbus-1-dev patchelf
+      - name: Tests
+        run: cargo test --workspace
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tauri CLI
+        working-directory: app
+        run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: app
+          tagName: v__VERSION__
+          releaseName: IC-9700 D-STAR v__VERSION__
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+          releaseBody: |
+            > **Free, experimental software. Use at your own risk.** Provided "as is" with no warranty of any kind. You are responsible for your station and for operating within your licence. Not affiliated with or supported by Icom. See the Disclaimer in the README and the GPL-3.0 licence.
+
+            ## Download
+
+            * **Windows:** the file ending in `_x64-setup.exe`
+            * **Mac:** the `.dmg` (one file for Intel and Apple silicon Macs)
+            * **Linux:** the `.AppImage` (any distribution; make it executable and run it) or the `.deb` (Debian, Ubuntu, Raspberry Pi OS)
+
+            ## First launch
+
+            These installers are not code-signed, so your computer will warn you the first time.
+
+            * **Windows:** if "Windows protected your PC" appears, click **More info**, then **Run anyway**. The installer needs no administrator rights and installs WebView2 if your PC lacks it.
+            * **Mac:** open the `.dmg` and drag the app to Applications. The first time, macOS may say it can't check the app: open **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to IC-9700 D-STAR. On updates, macOS may ask again for access to the saved radio login in your Keychain: click **Always Allow**.
+            * **Linux:** the radio login is kept in your desktop's keyring (GNOME Keyring or KWallet).
+
+            ## Before you start
+
+            Put the IC-9700 in Terminal Mode, enter its IP address, network user name and password on the Setup page, and connect. The Setup page walks through the radio settings step by step.

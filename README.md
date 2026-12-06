@@ -1,37 +1,151 @@
-# IC-9700 D-STAR Tools
+# IC-9700 D-STAR: link an Icom IC-9700 to D-STAR reflectors over Ethernet
 
-A cross-platform app (Windows, macOS, Linux) that links an Icom IC-9700 to
-D-STAR reflectors using **only the radio's Ethernet port**. The radio runs in
-D-STAR Terminal Mode with Internal Gateway, and this app is its gateway on
-your LAN. All audio stays on the radio. No USB cable, no hotspot, and no
-router port forwarding.
+A free, open-source desktop app for **Windows, macOS and Linux** that connects
+an **Icom IC-9700** to **D-STAR reflectors (REF, XRF and
+XLX)** using only the radio's **LAN port**. No hotspot, no DV dongle, no
+Raspberry Pi, no USB cable and no router port forwarding.
 
-**Status: stage 1, diagnostic build.** Nothing here has been tested against a
-real radio yet. The first job is to prove, on a real IC-9700, the parts that
-are reverse engineered:
+The radio runs in D-STAR **Terminal Mode with the Internal Gateway**, and this
+app acts as its gateway on your home network. All audio stays on the radio:
+you listen and talk with the IC-9700 itself, and the app links it to
+reflectors over the internet using the DPlus and DExtra protocols.
 
-1. logging in to the radio's network control port and talking CI-V over the LAN,
-2. the radio registering with this PC as its Terminal Mode gateway and
-   streaming voice to it,
-3. both of those working at the same time on one Ethernet port, and
-4. a listen-only link to a reflector (REF over DPlus, or XRF/XLX over
-   DExtra), with that audio played on the radio.
+> **Experimental software, use at your own risk.** This is a free hobby
+> project, provided "as is" with **no warranty of any kind**. It is not made,
+> endorsed or supported by Icom. You are responsible for how your station is
+> operated and for following your amateur radio licence. See
+> [Disclaimer](#disclaimer).
 
-The desktop app (Tauri UI with the reflector list, setup and debug pages)
-comes after the diagnostic confirms the protocol work.
+## Features
+
+* **Reflector linking in one click:** pick a reflector from a list of every
+  known REF, XRF and XLX reflector, a "good first stops" list, upcoming nets,
+  your favourites, or by searching by name, country, net or group. Picking a
+  new reflector drops the old link first.
+* **Who is talking:** callsign, location (from the callsign, optionally
+  looked up on RadioID.net and HamDB), the D-STAR text message, and a
+  recently heard list with signal-quality figures.
+* **Guided radio setup:** the exact IC-9700 menu paths and values for
+  Terminal Mode, each step turning green once the app can see it is right.
+* **Smooth audio:** a playout buffer that rides out network jitter, holds a
+  second overlapping transmission back instead of cutting in, and copes with
+  senders whose clocks run slow.
+* **Test The Audio:** play the last transmission again, or an echo test
+  (parrot) that plays you back through the radio.
+* **Security:** the radio login is kept in the operating system's credential
+  store (Windows Credential Manager, macOS Keychain or the Linux Secret
+  Service), never in plain files or logs. The gateway only accepts packets
+  from your radio.
+* **Accessible:** light and dark modes, seven colour themes including high
+  contrast, adjustable text size, keyboard navigation and screen reader
+  announcements.
+* **Diagnostics:** stream health, playout statistics, logs and a one-click
+  diagnostics zip for troubleshooting.
+
+## Download and install
+
+Get the latest version from the
+[Releases page](https://github.com/AlarmGuyPro/Icom9700_DStar_Tools/releases/latest).
+
+| Platform | File |
+| --- | --- |
+| Windows 10 and 11 | `IC9700-DSTAR_<version>_x64-setup.exe` (installs for your user, no admin rights needed) |
+| macOS 10.15 or later, Intel and Apple silicon | `IC9700-DSTAR_<version>_universal.dmg` |
+| Debian, Ubuntu, Raspberry Pi OS (x86-64) | `IC9700-DSTAR_<version>_amd64.deb` |
+| Any x86-64 Linux | `IC9700-DSTAR_<version>_amd64.AppImage` |
+
+The installers are not code-signed, so the first launch shows a warning:
+
+* **Windows:** if "Windows protected your PC" appears, click **More info**,
+  then **Run anyway**.
+* **macOS:** if macOS won't open it, go to **System Settings › Privacy &
+  Security** and click **Open Anyway**.
+
+## Quick start
+
+1. Connect the IC-9700's LAN port to your network and give the radio an
+   address that doesn't change (a fixed IP on the radio, or a DHCP
+   reservation in your router).
+2. On the radio, turn on **Network Control** and set a network user name and
+   password (MENU › SET › Network).
+3. Open the app, fill in the radio's address, the network login and your
+   callsign on the **Setup** page, and press **Connect**.
+4. Follow the Setup page's steps to put the radio in **Terminal Mode** with
+   the Internal Gateway pointing at your computer.
+5. Pick a reflector on the **Listen** page. To talk, set the radio's TO to
+   CQCQCQ and key up.
+
+REF reflectors use the DPlus network, which needs your callsign registered
+with the D-STAR gateway system. XRF and XLX reflectors work without it.
+
+## Requirements
+
+* An Icom IC-9700 (tested on firmware 1.50) on the same network as the
+  computer, wired Ethernet recommended.
+* Windows 10/11, macOS 10.15 or later, or a 64-bit x86 Linux desktop.
+* An amateur radio licence that permits D-STAR operation.
+
+## Disclaimer
+
+This software is **free, experimental code** written by a radio amateur for
+other radio amateurs. It is provided **"as is", without warranty of any
+kind**, express or implied, including but not limited to the warranties of
+merchantability, fitness for a particular purpose and non-infringement. In
+no event shall the authors or contributors be liable for any claim, damages
+or other liability, including damage to equipment, lost data, or regulatory
+consequences, arising from the use of or inability to use this software.
+**You use it entirely at your own risk.**
+
+* You are solely responsible for the operation of your station, including
+  any transmission made while this software is running, and for complying
+  with the rules of your licence and your country.
+* Before relying on it, test it in a way that cannot cause harm (for example
+  listening only, or a low-power test).
+* This project is not affiliated with, endorsed by or supported by Icom
+  Inc., JARL, or any reflector or gateway network. Icom and IC-9700 are
+  trademarks of Icom Inc. D-STAR is a digital radio standard developed by
+  the JARL. Other names are trademarks of their respective owners.
+
+The full terms are in the [GNU General Public License v3](LICENSE), sections
+15 (Disclaimer of Warranty) and 16 (Limitation of Liability).
+
+## Building from source
+
+Install Rust from <https://rustup.rs> and Node.js 20 or later. On Linux also
+install `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+libayatana-appindicator3-dev libdbus-1-dev`. Then:
+
+```sh
+cd app
+npm ci
+npx tauri build
+```
+
+`cargo test --workspace` runs the tests. Pushing a `v*` tag, or running the
+**Release** workflow from the Actions tab, builds every installer onto a
+draft release.
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
-| `crates/dstar-engine` | The protocol engine, as a library. Radio control over LAN (`icom`), the Terminal Mode gateway (`g3`), the DExtra reflector client (`dextra`), D-STAR packet formats (`dstar`), stream health (`health`, `streams`), packet capture (`capture`). |
-| `crates/ic9700-diag` | The command-line diagnostic tool that drives the engine against a real radio and writes logs to send back. |
+| `crates/dstar-engine` | The protocol engine, as a library. Radio control over LAN (`icom`), the Terminal Mode gateway (`g3`), the DPlus and DExtra reflector clients (`dplus`, `dextra`), D-STAR packet formats (`dstar`), the playout buffer (`playout`), stream health (`health`, `streams`), packet capture (`capture`). |
+| `crates/ic9700-diag` | A command-line diagnostic tool that drives the engine against a real radio and writes logs. |
+| `app/src-tauri` | The desktop app's Rust side: settings, credential store, logs, update check, and the commands the UI calls. The engine's `service` module does the work. |
+| `app/ui` | The desktop app's interface (plain HTML, CSS and JavaScript). |
 
-## Getting the diagnostic tool
+## Command-line diagnostic tool
+
+For troubleshooting, `ic9700-diag` tests each piece on its own: the radio's
+network login, the Terminal Mode stream, a reflector link, and everything
+together.
+
+### Getting the diagnostic tool
 
 Each push builds the tool for Windows, macOS (Apple silicon) and Linux. Open
 the latest run under the repository's **Actions** tab, then download the
-`ic9700-diag-<your OS>` artifact at the bottom of the run page.
+`ic9700-diag-<your OS>` artifact at the bottom of the run page (you need to
+be signed in to GitHub to download artifacts).
 
 The builds are not code-signed yet, so:
 
@@ -42,7 +156,7 @@ The builds are not code-signed yet, so:
 To build it yourself instead, install Rust from <https://rustup.rs> and run
 `cargo build --release -p ic9700-diag`. The program lands in `target/release/`.
 
-## Preparing the radio
+### Preparing the radio
 
 * **Network:** the radio has a fixed IP address on your LAN.
 * **Network control:** turned on, with a network user name and password set
@@ -57,35 +171,37 @@ To build it yourself instead, install Rust from <https://rustup.rs> and run
   networks. Close any other D-STAR gateway program on the PC first, since only
   one program can hold those ports.
 
-## Running the diagnostic
+### Running the diagnostic
 
 **The easy way:** put the menu script next to the program and run it. On
 Windows, double-click `IC9700-Diagnostic.bat`. On macOS or Linux, run
 `./ic9700-diagnostic.sh` in a terminal. It asks for the radio's IP address,
-network user name and password, then offers steps 1 to 4 below as a menu. The
+network user name, your callsign and the password, then offers steps 1 to 4 below as a menu. The
 password is never saved.
 
 **By hand:**
 
 Open a terminal (Command Prompt or PowerShell on Windows) in the folder with
-the program. Set the network password once so it doesn't end up in your shell
-history:
+the program. Set your callsign and the network password once, so the password
+doesn't end up in your shell history:
 
 ```sh
 # macOS / Linux
+export ICOM_CALLSIGN='N0CALL'
 export ICOM_PASSWORD='your radio network password'
 # Windows PowerShell
+$env:ICOM_CALLSIGN = 'N0CALL'
 $env:ICOM_PASSWORD = 'your radio network password'
 ```
 
 Then run the steps in order. Replace `192.168.1.50` with your radio's IP and
-`morgan` with the network user name. On Windows, type `.\ic9700-diag.exe`
+`radiouser` with the network user name. On Windows, type `.\ic9700-diag.exe`
 instead of `./ic9700-diag`.
 
 **Step 1: radio link.** Logs in, reads frequency and mode over CI-V for 30 s.
 
 ```sh
-./ic9700-diag radio --radio-ip 192.168.1.50 --user morgan
+./ic9700-diag radio --radio-ip 192.168.1.50 --user radiouser
 ```
 
 **Step 2: Terminal Mode stream.** Put the radio in Terminal Mode, then run
@@ -109,7 +225,7 @@ links the reflector. Reflector audio is sent to the radio, so you should hear
 it from the IC-9700.
 
 ```sh
-./ic9700-diag all --radio-ip 192.168.1.50 --user morgan --reflector REF030 --module C --seconds 300
+./ic9700-diag all --radio-ip 192.168.1.50 --user radiouser --reflector REF030 --module C --seconds 300
 ```
 
 Each run ends with a PASS/FAIL checklist and the path of its log folder
@@ -142,20 +258,20 @@ Useful extras:
 * `ic9700-diag analyze <capture.jsonl>` replays a capture and prints stream
   health.
 
-## Known unknowns
+## Known limitations
 
-* The radio's firmware version doesn't appear to be readable over CI-V. The
-  status page may have to show it from what you enter, or from the radio's
-  network login if the diagnostic finds it there.
-* Whether Terminal Mode itself can be switched on over CI-V is unconfirmed.
-  If not, the app will walk you through that one radio menu setting.
-* The gateway replies (the UR, RPT1 and RPT2 the app hands back when you key
-  up) follow xlxd's terminal handler. The diagnostic logs exactly what the
-  radio asks for, so they can be tuned.
+* Terminal Mode can't be switched on over the network, so the Setup page
+  walks you through the one radio menu that does it.
+* The radio's firmware version can't be read over the network; enter it on
+  the Setup page if you want it in diagnostics.
+* DCS reflectors aren't supported (REF, XRF and XLX are).
+* Linux builds are for 64-bit x86 only.
+* The installers aren't code-signed (see above).
 
 ## Credits and license
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE). Bug reports and suggestions are
+welcome in [Issues](https://github.com/AlarmGuyPro/Icom9700_DStar_Tools/issues).
 
 Protocol details follow these GPL projects:
 

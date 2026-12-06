@@ -45,6 +45,11 @@ pub struct Capture {
 struct Inner {
     out: BufWriter<File>,
     start: Instant,
+    /// For a rotating capture: the file, bytes written to the current one,
+    /// the size at which to switch, and which of the two files is current.
+    /// Writing alternates between `<file>` and `<file>.1`, truncating the
+    /// one it switches to, so the two together hold the latest traffic.
+    rotate: Option<(std::path::PathBuf, u64, u64, bool)>,
 }
 
 impl Capture {
@@ -58,6 +63,20 @@ impl Capture {
             inner: Some(Arc::new(Mutex::new(Inner {
                 out: BufWriter::new(f),
                 start: Instant::now(),
+                rotate: None,
+            }))),
+        })
+    }
+
+    /// A capture that never uses much more than `max_bytes` on disk: it
+    /// writes to `path` and, at half that size, moves it to `path.1`.
+    pub fn rotating(path: &Path, max_bytes: u64) -> std::io::Result<Self> {
+        let f = File::create(path)?;
+        Ok(Self {
+            inner: Some(Arc::new(Mutex::new(Inner {
+                out: BufWriter::new(f),
+                start: Instant::now(),
+                rotate: Some((path.to_path_buf(), 0, (max_bytes / 2).max(1024), false)),
             }))),
         })
     }
@@ -78,6 +97,26 @@ impl Capture {
         };
         if let Ok(line) = serde_json::to_string(&rec) {
             let _ = writeln!(g.out, "{line}");
+            let len = line.len() as u64 + 1;
+            let mut swap = None;
+            if let Some((path, written, limit, second)) = &mut g.rotate {
+                *written += len;
+                if *written >= *limit {
+                    *written = 0;
+                    *second = !*second;
+                    swap = Some(if *second {
+                        path.with_extension("jsonl.1")
+                    } else {
+                        path.clone()
+                    });
+                }
+            }
+            if let Some(next) = swap {
+                let _ = g.out.flush();
+                if let Ok(f) = File::create(&next) {
+                    g.out = BufWriter::new(f);
+                }
+            }
         }
     }
 

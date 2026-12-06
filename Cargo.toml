@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/dstar-engine", "crates/ic9700-diag"]
+members = ["crates/dstar-engine", "crates/ic9700-diag", "app/src-tauri"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/AlarmGuyPro/Icom9700_DStar_Tools"
