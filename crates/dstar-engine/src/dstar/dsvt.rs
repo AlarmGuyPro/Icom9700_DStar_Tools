@@ -129,7 +129,7 @@ mod tests {
             rpt2: Callsign::new("XRF030 C"),
             rpt1: Callsign::new("XRF030 G"),
             ur: Callsign::CQCQCQ,
-            my: Callsign::new("KQ4WLR"),
+            my: Callsign::new("N0CALL"),
             suffix: *b"    ",
         };
         let pkt = Dsvt::header_packet(0xBEEF, &h);

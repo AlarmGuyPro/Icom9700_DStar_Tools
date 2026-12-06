@@ -4,7 +4,7 @@ use std::fmt;
 
 /// An 8-byte, space-padded D-STAR callsign field.
 ///
-/// The eighth byte is the module letter (for example `KQ4WLR B`) or a
+/// The eighth byte is the module letter (for example `N0CALL B`) or a
 /// role letter such as `G` for a gateway.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Callsign(pub [u8; 8]);
@@ -80,9 +80,9 @@ mod tests {
 
     #[test]
     fn pads_and_uppercases() {
-        assert_eq!(Callsign::new("kq4wlr").0, *b"KQ4WLR  ");
+        assert_eq!(Callsign::new("n0call").0, *b"N0CALL  ");
         assert_eq!(Callsign::with_module("XRF030", 'c').0, *b"XRF030 C");
-        assert_eq!(Callsign::with_module("KQ4WLR", 'B').base(), "KQ4WLR");
-        assert_eq!(Callsign::with_module("KQ4WLR", 'B').module(), 'B');
+        assert_eq!(Callsign::with_module("N0CALL", 'B').base(), "N0CALL");
+        assert_eq!(Callsign::with_module("N0CALL", 'B').module(), 'B');
     }
 }

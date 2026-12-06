@@ -130,133 +130,20 @@ draft release.
 | Path | What it is |
 | --- | --- |
 | `crates/dstar-engine` | The protocol engine, as a library. Radio control over LAN (`icom`), the Terminal Mode gateway (`g3`), the DPlus and DExtra reflector clients (`dplus`, `dextra`), D-STAR packet formats (`dstar`), the playout buffer (`playout`), stream health (`health`, `streams`), packet capture (`capture`). |
-| `crates/ic9700-diag` | A command-line diagnostic tool that drives the engine against a real radio and writes logs. |
 | `app/src-tauri` | The desktop app's Rust side: settings, credential store, logs, update check, and the commands the UI calls. The engine's `service` module does the work. |
 | `app/ui` | The desktop app's interface (plain HTML, CSS and JavaScript). |
 
-## Command-line diagnostic tool
+## Troubleshooting
 
-For troubleshooting, `ic9700-diag` tests each piece on its own: the radio's
-network login, the Terminal Mode stream, a reflector link, and everything
-together.
+The Status page marks anything that isn't normal and says what to do. The
+Debug page has Test The Audio, stream health and the log. **Download
+Diagnostics** on the Debug page saves a zip (settings without the login,
+logs and a packet recording) to attach to a
+[problem report](https://github.com/AlarmGuyPro/Icom9700_DStar_Tools/issues/new/choose).
 
-### Getting the diagnostic tool
-
-Each push builds the tool for Windows, macOS (Apple silicon) and Linux. Open
-the latest run under the repository's **Actions** tab, then download the
-`ic9700-diag-<your OS>` artifact at the bottom of the run page (you need to
-be signed in to GitHub to download artifacts).
-
-The builds are not code-signed yet, so:
-
-* **Windows:** SmartScreen may warn. Choose *More info*, then *Run anyway*.
-* **macOS:** after unzipping, run `xattr -d com.apple.quarantine ic9700-diag`
-  and `chmod +x ic9700-diag` in Terminal.
-
-To build it yourself instead, install Rust from <https://rustup.rs> and run
-`cargo build --release -p ic9700-diag`. The program lands in `target/release/`.
-
-### Preparing the radio
-
-* **Network:** the radio has a fixed IP address on your LAN.
-* **Network control:** turned on, with a network user name and password set
-  (the same settings RS-BA1 uses). The control port is normally UDP 50001.
-* **Mode:** DV. The tool can switch to DV for you with `--set-dv`.
-* **Terminal Mode with Internal Gateway:** the gateway server address set to
-  this PC's LAN IP address. The tool prints the address it will use when it
-  starts.
-* **Firewall on the PC:** allow inbound UDP 12345, 12346 and 40000 (the radio
-  sends its gateway traffic to those). Windows and macOS usually ask the first
-  time you run the `terminal` or `all` step; choose *Allow* for private
-  networks. Close any other D-STAR gateway program on the PC first, since only
-  one program can hold those ports.
-
-### Running the diagnostic
-
-**The easy way:** put the menu script next to the program and run it. On
-Windows, double-click `IC9700-Diagnostic.bat`. On macOS or Linux, run
-`./ic9700-diagnostic.sh` in a terminal. It asks for the radio's IP address,
-network user name, your callsign and the password, then offers steps 1 to 4 below as a menu. The
-password is never saved.
-
-**By hand:**
-
-Open a terminal (Command Prompt or PowerShell on Windows) in the folder with
-the program. Set your callsign and the network password once, so the password
-doesn't end up in your shell history:
-
-```sh
-# macOS / Linux
-export ICOM_CALLSIGN='N0CALL'
-export ICOM_PASSWORD='your radio network password'
-# Windows PowerShell
-$env:ICOM_CALLSIGN = 'N0CALL'
-$env:ICOM_PASSWORD = 'your radio network password'
-```
-
-Then run the steps in order. Replace `192.168.1.50` with your radio's IP and
-`radiouser` with the network user name. On Windows, type `.\ic9700-diag.exe`
-instead of `./ic9700-diag`.
-
-**Step 1: radio link.** Logs in, reads frequency and mode over CI-V for 30 s.
-
-```sh
-./ic9700-diag radio --radio-ip 192.168.1.50 --user radiouser
-```
-
-**Step 2: Terminal Mode stream.** Put the radio in Terminal Mode, then run
-this and key up for a few seconds, two or three times.
-
-```sh
-./ic9700-diag terminal --only-radio 192.168.1.50 --seconds 120
-```
-
-**Step 3: reflector, listen only.** Links to REF030 C (or the one you choose)
-and logs who is talking. REF reflectors use DPlus, which first registers
-your callsign with the DPlus network, so the callsign must be registered
-there (`--link-callsign`). XRF and XLX reflectors use DExtra.
-
-```sh
-./ic9700-diag reflector --reflector REF030 --module C --seconds 300
-```
-
-**Step 4: everything at once.** Logs in to the radio, acts as its gateway, and
-links the reflector. Reflector audio is sent to the radio, so you should hear
-it from the IC-9700.
-
-```sh
-./ic9700-diag all --radio-ip 192.168.1.50 --user radiouser --reflector REF030 --module C --seconds 300
-```
-
-Each run ends with a PASS/FAIL checklist and the path of its log folder
-(under `ic9700-diag-logs/`). Each folder has:
-
-* `diag.log`, the full debug log,
-* `capture.jsonl`, every packet exchanged (the login packet has the user
-  name and password blanked out),
-* `summary.json`, what the run found.
-
-**Zip the folders and send them back.** Only the newest 20 runs are kept.
-
-Useful extras:
-
-* `--set-dv` (radio, all) switches the radio to DV.
-* `--civ 1a050001` sends any CI-V command and logs the reply (hex, without
-  the `FE FE`/address/`FD` wrapper). Repeatable.
-* `--host` (reflector, all) gives the reflector address directly instead of
-  looking it up. Several can be given, separated by commas.
-* Reflector addresses come from several lists merged together: a
-  `reflectors-extra.txt` file in the folder you run from (yours, checked
-  first), then for REF the reflector list the DPlus network sends back at
-  registration, and for XRF/XLX Pi-Star's DExtra list and the XLX directory,
-  and finally ircDDBGateway's lists bundled with the tool. Every address found is tried, host names first, and
-  the one that accepts the link is used. To add one by hand, put a line such
-  as `XRF030 xrf030.example.org` in `reflectors-extra.txt`.
-* `--no-audio` (radio, all) skips asking the radio for its audio stream, to
-  test whether the radio needs it.
-* `-v` shows debug detail on screen too.
-* `ic9700-diag analyze <capture.jsonl>` replays a capture and prints stream
-  health.
+For developers, `cargo run -p dstar-engine --example replay_playout --
+<packets.jsonl>` replays the packet recording from a diagnostics zip through
+the playout buffer and prints its statistics.
 
 ## Known limitations
 

@@ -269,7 +269,7 @@ mod tests {
 
     fn cfg() -> DExtraConfig {
         DExtraConfig {
-            callsign: "KQ4WLR".into(),
+            callsign: "N0CALL".into(),
             local_module: 'B',
             reflector: "XRF030".into(),
             module: 'C',
@@ -279,15 +279,15 @@ mod tests {
 
     #[test]
     fn link_and_unlink_layout() {
-        assert_eq!(link_packet(&cfg(), 'C'), b"KQ4WLR  BC\0".to_vec());
-        assert_eq!(link_packet(&cfg(), ' '), b"KQ4WLR  B \0".to_vec());
-        assert_eq!(keepalive_packet(&cfg()), b"KQ4WLR  \0".to_vec());
+        assert_eq!(link_packet(&cfg(), 'C'), b"N0CALL  BC\0".to_vec());
+        assert_eq!(link_packet(&cfg(), ' '), b"N0CALL  B \0".to_vec());
+        assert_eq!(keepalive_packet(&cfg()), b"N0CALL  \0".to_vec());
     }
 
     #[test]
     fn classifies_replies() {
-        assert!(matches!(classify(b"KQ4WLR  BCACK\0"), Reply::Ack));
-        assert!(matches!(classify(b"KQ4WLR  BCNAK\0"), Reply::Nak));
+        assert!(matches!(classify(b"N0CALL  BCACK\0"), Reply::Ack));
+        assert!(matches!(classify(b"N0CALL  BCNAK\0"), Reply::Nak));
         assert!(matches!(classify(b"XRF030  \0"), Reply::Keepalive));
         assert!(matches!(classify(b"DISCONNECTED"), Reply::Disconnected));
     }
@@ -300,7 +300,7 @@ mod tests {
         let mut h = link(c, Capture::disabled()).await.unwrap();
         let mut buf = [0u8; 64];
         let (n, from) = server.recv_from(&mut buf).await.unwrap();
-        assert_eq!(&buf[..n], b"KQ4WLR  BC\0");
+        assert_eq!(&buf[..n], b"N0CALL  BC\0");
         let mut ack = buf[..10].to_vec(); // callsign, our module, reflector module
         ack.extend_from_slice(b"ACK\0");
         server.send_to(&ack, from).await.unwrap();
