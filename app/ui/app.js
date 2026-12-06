@@ -68,11 +68,27 @@ function announce(text, urgent) {
 }
 
 // ---------- theme ----------
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme(t) {
-  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-  else delete document.documentElement.dataset.theme;
+  const d = document.documentElement;
+  if (t === "light" || t === "dark") d.dataset.theme = t;
+  else delete d.dataset.theme;
+  d.dataset.mode = t === "light" || t === "dark" ? t : darkQuery.matches ? "dark" : "light";
   document.querySelectorAll("[data-theme-set]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.themeSet === (t || "system"))));
 }
+darkQuery.addEventListener("change", () => applyTheme(store.get("theme")));
+// Colour themes: each has a light and a dark version, picked by the theme buttons.
+const PALETTES = ["blue", "teal", "green", "purple", "amber", "slate", "contrast"];
+function applyPalette(p) {
+  if (!PALETTES.includes(p)) p = "blue";
+  if (p === "blue") delete document.documentElement.dataset.palette;
+  else document.documentElement.dataset.palette = p;
+  $("palette").value = p;
+}
+$("palette").addEventListener("change", () => {
+  store.set("palette", $("palette").value);
+  applyPalette($("palette").value);
+});
 document.querySelectorAll("[data-theme-set]").forEach((b) => b.addEventListener("click", () => {
   const t = b.dataset.themeSet;
   store.set("theme", t);
@@ -120,6 +136,7 @@ document.addEventListener("wheel", (e) => {
 }, { passive: false });
 window.addEventListener("resize", () => applyZoom(false));
 applyTheme(store.get("theme"));
+applyPalette(store.get("palette"));
 applyZoom(false);
 document.addEventListener("click", (e) => {
   const a = e.target.closest("[data-goto]");
@@ -310,7 +327,7 @@ function renderChips() {
       ak = "ok";
       av = sinceLink ? "Ready" : `Ready · quiet so far (${fmtLen(Date.now() - linkedMs)})`;
     }
-  } else if (f.state === "linked") { ak = "warn"; av = "Radio not connected"; }
+  } else if (f.state === "linked") { ak = "warn"; av = "Not reaching the radio: press Connect"; }
   chip("chip-audio", ak, av);
 
   const busy = radioOn || r.state === "connecting";
@@ -500,9 +517,6 @@ function linkSelected(delay = 0) {
     const module = $("sel-module").value || selected.module;
     if (isLinked() && f.name === selected.name && f.module === module) return;
     setMsg("link-msg", "");
-    if (status?.radio?.state !== "connected") {
-      setMsg("link-msg", "Not connected to the radio yet: you'll see who is talking here, but no audio reaches the radio until you press Connect above.");
-    }
     await call("link", { name: selected.name, module }, "link-msg");
   }, delay);
 }
@@ -712,15 +726,17 @@ function renderSteps() {
   const ip = settings.radio_ip || "the radio's address";
   const pc = g.advertise_ip || pcIp || "this computer's IP address";
   const call = settings.callsign || "your callsign";
-  const termCall = settings.callsign ? settings.callsign.toUpperCase().padEnd(7, " ").slice(0, 7) + "T" : "your callsign with T as the 8th character, e.g. KQ4WLR T";
+  const termCall = settings.callsign ? settings.callsign.toUpperCase().padEnd(7, " ").slice(0, 7) + "T" : "your callsign with T as the 8th character, e.g. N0CALL T";
   const reached = r.state === "connected" || /answered/.test(r.detail || "");
   const loginBad = r.state === "failed" && /login|in use/.test(r.detail || "");
   const steps = [
     step("1. Give the radio a fixed network address",
       reached ? "ok" : r.state === "failed" && !loginBad ? "bad" : "",
       `<ul>
-        <li>On the radio: <span class="path">MENU › SET › Network › DHCP</span> = <b>OFF</b>.</li>
-        <li>Set <span class="path">IP Address</span>, <span class="path">Subnet Mask</span> and <span class="path">Default Gateway</span> to suit your network, then enter that IP address on the left (now: <b>${esc(ip)}</b>).</li>
+        <li>Either set it on the radio: <span class="path">MENU › SET › Network › DHCP</span> = <b>OFF</b>, then set <span class="path">IP Address</span>, <span class="path">Subnet Mask</span> and <span class="path">Default Gateway</span> to suit your network.</li>
+        <li>Or leave DHCP <b>ON</b> and add an address reservation (often called a static lease or DHCP reservation) for the radio in your router, so the router always gives it the same address. The router's list of connected devices shows the radio and its address.</li>
+        <li>Enter the radio's address on the left (now: <b>${esc(ip)}</b>).</li>
+        <li>Keep this computer's address fixed the same way (a reservation works here too), because step 4 points the radio at it.</li>
         <li>Connect the radio's LAN port to your network.</li>
         ${r.state === "failed" && !loginBad ? `<li class="msg bad">${esc(r.detail || "")}</li>` : ""}
       </ul>`),

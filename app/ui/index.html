@@ -6,9 +6,18 @@
   <title>IC-9700 D-STAR</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="layout.css">
+  <link rel="stylesheet" href="themes.css">
   <script>
     // Apply the saved theme before the page paints, to avoid a flash.
-    try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { /* ignore */ }
+    // data-mode is the light or dark mode actually in use, for the colour themes.
+    (function () {
+      const d = document.documentElement;
+      let t = null, p = null;
+      try { t = localStorage.getItem("theme"); p = localStorage.getItem("palette"); } catch (e) { /* ignore */ }
+      if (t === "light" || t === "dark") d.dataset.theme = t;
+      d.dataset.mode = t === "light" || t === "dark" ? t : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      if (p && /^[a-z]+$/.test(p)) d.dataset.palette = p;
+    })();
   </script>
 </head>
 <body>
@@ -38,6 +47,17 @@
         <button role="radio" data-theme-set="system" aria-checked="true" title="Follow the system" aria-label="System theme"><span aria-hidden="true" class="auto">Auto</span></button>
         <button role="radio" data-theme-set="dark" aria-checked="false" title="Dark theme" aria-label="Dark theme"><span aria-hidden="true">☾</span></button>
       </div>
+      <label class="palette" title="Colours"><span class="sr-only">Colours</span>
+        <select id="palette">
+          <option value="blue">Blue</option>
+          <option value="teal">Teal</option>
+          <option value="green">Green</option>
+          <option value="purple">Purple</option>
+          <option value="amber">Amber</option>
+          <option value="slate">Grey</option>
+          <option value="contrast">High contrast</option>
+        </select>
+      </label>
       <div class="zoom" role="group" aria-label="Text size">
         <button id="zoom-out" title="Smaller (Ctrl −)" aria-label="Smaller text">A−</button>
         <button id="zoom-reset" title="Reset size (Ctrl 0)" aria-label="Reset text size"><span id="zoom-pct">100%</span></button>
@@ -156,26 +176,36 @@
           </section>
         </div>
 
-        <div class="col">
-          <div class="card">
-            <input id="search" type="search" placeholder="Search: REF030, XLX307, a country, a net or a group" aria-label="Search reflectors by name, country, net or group" autocomplete="off">
+        <div class="col picker">
+          <section class="card panel find" aria-labelledby="search-h">
+            <h3 id="search-h"><label for="search"><span class="find-icon" aria-hidden="true">⌕</span> Find a reflector</label></h3>
+            <p class="hint" id="search-hint">Type a reflector (REF030, XLX307), a country, a net or a group name. Pick a result to link to it.</p>
+            <input id="search" type="search" placeholder="Type here to search…" aria-describedby="search-hint" autocomplete="off">
             <div class="ref-info" id="ref-info" role="region" aria-label="About the chosen reflector" aria-live="polite" hidden></div>
+          </section>
+          <section class="card panel" aria-labelledby="first-stops-h">
             <h3 id="first-stops-h">Good first stops</h3>
             <p class="muted small">Busy places where you are likely to hear someone.</p>
             <ul class="picks" id="first-stops" aria-labelledby="first-stops-h"></ul>
+          </section>
+          <section class="card panel" aria-labelledby="nets-h">
             <h3 id="nets-h">Nets coming up</h3>
             <p class="muted small" id="nets-from"></p>
             <ul class="picks" id="nets" aria-labelledby="nets-h" aria-describedby="nets-from"></ul>
             <button class="ghost small" id="nets-more" hidden></button>
+          </section>
+          <section class="card panel" aria-labelledby="favourites-h">
             <h3 id="favourites-h">Favourites</h3>
             <ul class="picks" id="favourites" aria-labelledby="favourites-h"><li class="muted small">Star a reflector to keep it here.</li></ul>
+          </section>
+          <section class="card panel" aria-labelledby="all-h">
             <div class="all-head">
               <h3 id="all-h">All reflectors <span class="muted small" id="all-count"></span></h3>
               <select id="country-filter" aria-label="Show reflectors in one country"><option value="">All countries</option></select>
             </div>
             <p class="muted small">Countries come from the XLX directory or the reflector's web address; REF reflectors mostly show Unknown.</p>
             <ul class="picks scroll" id="all" aria-labelledby="all-h"></ul>
-          </div>
+          </section>
         </div>
       </div>
     </section>
@@ -197,7 +227,7 @@
               <label>Network user name <input name="radio_user" placeholder="as set on the radio"></label>
               <label>Network password <input name="password" type="password" placeholder="leave blank to keep the saved one"></label>
               <label class="check"><input type="checkbox" name="remember_password"> Remember the password (kept in this computer's keychain)</label>
-              <label>Your callsign <input name="callsign" placeholder="e.g. KQ4WLR"></label>
+              <label>Your callsign <input name="callsign" placeholder="your call"></label>
               <label>Radio firmware version <input name="firmware" placeholder="e.g. 1.50"></label>
               <details>
                 <summary>More options</summary>
