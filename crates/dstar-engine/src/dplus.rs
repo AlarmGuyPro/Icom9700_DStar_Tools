@@ -348,14 +348,14 @@ mod tests {
 
     #[test]
     fn login_layout() {
-        let p = login_packet("kq4wlr");
+        let p = login_packet("n0call");
         assert_eq!(p.len(), 28);
         assert_eq!(&p[..4], &[0x1C, 0xC0, 0x04, 0x00]);
-        assert_eq!(&p[4..10], b"KQ4WLR");
+        assert_eq!(&p[4..10], b"N0CALL");
         assert_eq!(p[10], 0);
         assert_eq!(&p[20..], b"DV019999");
-        let a = auth_packet("KQ4WLR");
-        assert_eq!(&a[4..12], b"KQ4WLR  ");
+        let a = auth_packet("N0CALL");
+        assert_eq!(&a[4..12], b"N0CALL  ");
         assert_eq!(&a[12..20], b"DV019999");
     }
 
@@ -410,10 +410,10 @@ mod tx_tests {
     fn tx_packets_match_what_ref_servers_send() {
         let h = Header {
             flags: [0; 3],
-            rpt1: Callsign::new("KQ4WLR B"),
+            rpt1: Callsign::new("N0CALL B"),
             rpt2: Callsign::new("REF030 C"),
             ur: Callsign::CQCQCQ,
-            my: Callsign::new("KQ4WLR"),
+            my: Callsign::new("N0CALL"),
             suffix: *b"9700",
         };
         let p = encode_tx(&TxPacket::Header {

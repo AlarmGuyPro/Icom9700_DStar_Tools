@@ -411,12 +411,12 @@ mod tests {
     #[test]
     fn presence_reply_layout() {
         let mut req = vec![0u8; 32];
-        req[8..16].copy_from_slice(b"KQ4WLR  ");
+        req[8..16].copy_from_slice(b"N0CALL  ");
         let r = presence_reply(&req, Ipv4Addr::new(192, 168, 1, 20));
         assert_eq!(r.len(), 36);
         assert_eq!((r[2], r[3]), (0x80, 0x00));
         assert_eq!(&r[32..], &[192, 168, 1, 20]);
-        assert_eq!(&r[8..16], b"KQ4WLR  ");
+        assert_eq!(&r[8..16], b"N0CALL  ");
     }
 
     #[test]
@@ -424,7 +424,7 @@ mod tests {
         let mut req = vec![0u8; 16];
         req[2] = 0x10;
         req[8..16].copy_from_slice(b"XRF030 C");
-        let r = config_reply(&req, "KQ4WLR", Ipv4Addr::new(10, 0, 0, 5));
+        let r = config_reply(&req, "N0CALL", Ipv4Addr::new(10, 0, 0, 5));
         assert_eq!(r.len(), 36);
         assert_eq!((r[2], r[3]), (0x90, 0x00));
         assert_eq!(&r[8..16], b"XRF030 C");
@@ -438,23 +438,23 @@ mod tests {
     fn replies_to_bytes_captured_from_an_ic9700() {
         // A real IC-9700, firmware 1.50, TO = /XRF030C.
         let presence =
-            hex::decode("00040000000000004b5134574c5220204b5134574c5220204b5134574c522054")
+            hex::decode("00040000000000004e3043414c4c20204e3043414c4c20204e3043414c4c2054")
                 .unwrap();
         let config = hex::decode("00041000000000005852463033302043").unwrap();
-        let ip = Ipv4Addr::new(192, 168, 50, 60);
+        let ip = Ipv4Addr::new(192, 168, 1, 20);
         assert_eq!(
             hex::encode(presence_reply(&presence, ip)),
-            "00048000000000004b5134574c5220204b5134574c5220204b5134574c522054c0a8323c"
+            "00048000000000004e3043414c4c20204e3043414c4c20204e3043414c4c2054c0a80114"
         );
         // xlxd's answer for its own module: UR, RPT1 = base + G, RPT2 = base + module.
         assert_eq!(
-            config_reply(&config, "KQ4WLR", ip),
+            config_reply(&config, "N0CALL", ip),
             [
                 &[0x00, 0x04, 0x90, 0x00, 0, 0, 0, 0][..],
                 b"XRF030 C",
                 b"XRF030 G",
                 b"XRF030 C",
-                &[192, 168, 50, 60],
+                &[192, 168, 1, 20],
             ]
             .concat()
         );
@@ -466,7 +466,7 @@ mod tests {
         let cfg = G3Config {
             bind_ip: Ipv4Addr::LOCALHOST,
             advertise_ip: Ipv4Addr::LOCALHOST,
-            gateway_call: "KQ4WLR".into(),
+            gateway_call: "N0CALL".into(),
             radio_ip: None,
             sniff_ports: vec![],
         };
@@ -476,7 +476,7 @@ mod tests {
         };
         let radio = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let mut req = vec![0u8; 32];
-        req[8..16].copy_from_slice(b"KQ4WLR  ");
+        req[8..16].copy_from_slice(b"N0CALL  ");
         radio
             .send_to(&req, ("127.0.0.1", PRESENCE_PORT))
             .await

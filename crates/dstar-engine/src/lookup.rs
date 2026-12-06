@@ -728,7 +728,7 @@ mod tests {
 
     #[test]
     fn countries_from_prefixes() {
-        assert_eq!(country_for("KQ4WLR"), Some("United States"));
+        assert_eq!(country_for("N0CALL"), Some("United States"));
         assert_eq!(country_for("M9KKB"), Some("England"));
         assert_eq!(country_for("M0HPL"), Some("England"));
         assert_eq!(country_for("MM0ABC"), Some("Scotland"));
@@ -748,7 +748,7 @@ mod tests {
         assert_eq!(base_call("M9KKB   D"), "M9KKB");
         assert_eq!(base_call("EA8/G4ABC"), "G4ABC");
         assert_eq!(base_call("G4ABC/P"), "G4ABC");
-        assert_eq!(base_call("kq4wlr"), "KQ4WLR");
+        assert_eq!(base_call("n0call"), "N0CALL");
     }
 
     #[test]

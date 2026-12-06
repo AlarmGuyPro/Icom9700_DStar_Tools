@@ -16,16 +16,10 @@ jobs:
         include:
           - name: Linux x86_64
             os: ubuntu-22.04
-            exe: ic9700-diag
-            artifact: ic9700-diag-linux-x86_64
           - name: Windows x86_64
             os: windows-latest
-            exe: ic9700-diag.exe
-            artifact: ic9700-diag-windows-x86_64
           - name: macOS (Apple silicon)
             os: macos-latest
-            exe: ic9700-diag
-            artifact: ic9700-diag-macos-arm64
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -45,18 +39,6 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
-      - name: Build release
-        run: cargo build --release -p ic9700-diag
-      - name: Upload diagnostic tool
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}
-          path: |
-            target/release/${{ matrix.exe }}
-            scripts/IC9700-Diagnostic.bat
-            scripts/ic9700-diagnostic.sh
-            README.md
-            LICENSE
       - uses: actions/setup-node@v4
         with:
           node-version: 22

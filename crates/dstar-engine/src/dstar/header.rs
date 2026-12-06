@@ -85,9 +85,9 @@ mod tests {
         let h = Header {
             flags: [0, 0, 0],
             rpt2: Callsign::new("XRF030 C"),
-            rpt1: Callsign::new("KQ4WLR B"),
+            rpt1: Callsign::new("N0CALL B"),
             ur: Callsign::CQCQCQ,
-            my: Callsign::new("KQ4WLR"),
+            my: Callsign::new("N0CALL"),
             suffix: *b"9700",
         };
         let bytes = h.encode();

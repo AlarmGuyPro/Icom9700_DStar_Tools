@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/dstar-engine", "crates/ic9700-diag", "app/src-tauri"]
+members = ["crates/dstar-engine", "app/src-tauri"]
 
 [workspace.package]
 version = "1.0.2"

@@ -40,9 +40,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "publisher": "KQ4WLR",
+    "publisher": "IC-9700 D-STAR Tools",
     "homepage": "https://github.com/AlarmGuyPro/Icom9700_DStar_Tools",
-    "copyright": "Copyright 2026 KQ4WLR. GPL-3.0-or-later.",
+    "copyright": "Copyright 2026 the IC-9700 D-STAR Tools contributors. GPL-3.0-or-later.",
     "longDescription": "Links an Icom IC-9700 over Ethernet to D-STAR reflectors (REF, XRF and XLX). The radio runs in Terminal Mode with this app as its gateway.",
     "windows": {
       "nsis": {
