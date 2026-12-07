@@ -27,7 +27,9 @@ use crate::net::local_ipv4_toward;
 use crate::playout::{Playout, PlayoutStats};
 use crate::streams::StreamEvent;
 
-const POLL_PERIOD: Duration = Duration::from_secs(2);
+/// How often the radio is asked for its state. Once a second, so the
+/// on-air indicator follows the PTT closely.
+const POLL_PERIOD: Duration = Duration::from_secs(1);
 const HEARD_KEEP: usize = 200;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
@@ -235,6 +237,9 @@ pub struct Heard {
     pub rpt1: String,
     pub rpt2: String,
     pub text: Option<String>,
+    /// Where the station is, from the GPS data in its transmission.
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
     pub started_unix_ms: u64,
     pub ended_unix_ms: Option<u64>,
     pub duration_ms: u64,
@@ -279,6 +284,19 @@ fn unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Whether a transmission with this UR is a call to the reflector: CQ,
+/// blank, a Gateway CQ ("/REF030C") or a reflector name ("REF030 C"). A
+/// plain callsign is a direct call to one station.
+fn talks_to_reflector(ur: &str) -> bool {
+    let ur = ur.trim();
+    ur.is_empty()
+        || ur == "CQCQCQ"
+        || ur.starts_with('/')
+        || ["REF", "XRF", "XLX", "DCS"]
+            .iter()
+            .any(|p| ur.starts_with(p))
+}
+
 fn trim(c: impl std::fmt::Display) -> String {
     c.to_string().trim_end().to_string()
 }
@@ -317,6 +335,8 @@ struct State {
     /// UR, R1, R2 as last read from the radio.
     radio_calls: Option<[u8; 24]>,
     to_write_pending: bool,
+    /// The TO last written automatically, so a refusal isn't retried.
+    to_asked: Option<String>,
     heard: HashMap<(String, u16), Heard>,
     dirty: bool,
 }
@@ -563,7 +583,12 @@ impl State {
                         }
                     }
                 }
-                Reply::Transmitting(tx) => st.transmitting = Some(tx),
+                Reply::Transmitting(tx) => {
+                    if st.transmitting != Some(tx) {
+                        st.transmitting = Some(tx);
+                        self.dirty = true;
+                    }
+                }
                 Reply::Ng if self.setting_reads_pending > 0 => {
                     // One of the read-only probes was refused; that is fine.
                     self.setting_reads_pending -= 1;
@@ -573,7 +598,7 @@ impl State {
                     self.to_write_pending = false;
                     warn!("the radio refused the TO call sign change");
                     let _ = self.events.send(ServiceEvent::Note(
-                        "the radio refused the TO change over the network; set TO to CQCQCQ on the radio".into(),
+                        "the radio refused the TO change over the network; on the radio choose TO › Direct Input (UR) and enter a Gateway CQ such as /REF030C".into(),
                     )).await;
                 }
                 Reply::Ok if self.to_write_pending => {
@@ -623,8 +648,48 @@ impl State {
                 st.civ_ready = false;
                 self.radio = None;
                 self.radio_events = None;
+                self.to_asked = None;
             }
         }
+        self.sync_radio_to().await;
+    }
+
+    /// The radio's TO for talking on the reflector: a Gateway CQ, "/" then
+    /// the reflector and module, such as "/REF030C". In Terminal Mode the
+    /// radio only sends a call to the gateway when TO is a Gateway CQ; a
+    /// plain CQCQCQ stays on the radio.
+    fn gateway_cq(&self) -> Option<String> {
+        let r = &self.status.reflector;
+        let linked = r.state == "linked" || r.state == "linking";
+        let (name, module) = match (&r.name, r.module) {
+            (Some(n), Some(m)) if linked => (n.clone(), m),
+            // Not linked but the echo test is on: any Gateway CQ will do.
+            _ if self.replay.echo => (
+                r.name.clone().unwrap_or_else(|| "REF030".into()),
+                r.module.unwrap_or('C'),
+            ),
+            _ => return None,
+        };
+        let name: String = name.chars().take(6).collect();
+        Some(format!("/{name:<6}{module}"))
+    }
+
+    /// Keeps the radio's TO set to the Gateway CQ for the linked reflector,
+    /// so talking works without touching the radio. Asked once per target:
+    /// if the radio refuses, the user is told how to set it by hand.
+    async fn sync_radio_to(&mut self) {
+        if self.to_write_pending || self.status.radio.state != "connected" {
+            return;
+        }
+        let (Some(want), Some(calls)) = (self.gateway_cq(), self.radio_calls) else {
+            return;
+        };
+        let have = String::from_utf8_lossy(&calls[..8]).to_string();
+        if have.trim_end() == want.trim_end() || self.to_asked.as_deref() == Some(want.as_str()) {
+            return;
+        }
+        self.to_asked = Some(want.clone());
+        self.set_radio_to(&want).await;
     }
 
     /// Turns a connection that is getting nowhere into a clear error. The
@@ -663,11 +728,11 @@ impl State {
         // Once it looks like Terminal Mode, still ask now and then, to see
         // when the radio leaves it.
         self.polls = self.polls.wrapping_add(1);
-        if self.ask_freq || self.polls % 10 == 0 {
+        if self.ask_freq || self.polls % 20 == 0 {
             r.send_civ(self.civ_addr, &[civ::CMD_READ_FREQ]).await;
         }
         // Keep the TO call sign current; it changes on the radio.
-        if self.polls % 10 == 5 {
+        if self.polls % 20 == 5 {
             r.send_civ(self.civ_addr, &[0x1F, 0x01]).await;
         }
         r.send_civ(self.civ_addr, &[civ::CMD_READ_MODE]).await;
@@ -681,18 +746,29 @@ impl State {
         }
         match ev {
             G3Event::Presence { callsign, .. } => {
+                // The radio checks in as you key up: show it on air now,
+                // before the next status poll confirms it.
+                self.status.radio.transmitting = Some(true);
                 self.status.gateway.radio_registered = true;
                 self.status.radio.terminal_mode = Some(true);
                 self.status.gateway.radio_call = Some(trim(callsign));
                 self.dirty = true;
             }
+            // A Gateway CQ (TO starting with "/"): the radio asks for the
+            // route, gets it, then sends your voice, which goes to the linked
+            // reflector. In Terminal Mode this is the only way the radio
+            // sends a call to the app; a plain CQCQCQ stays local.
+            G3Event::ConfigRequest {
+                repeater_call: true,
+                ..
+            } => {}
             G3Event::ConfigRequest { requested, .. } => {
                 // The radio wants to call this station directly (its TO
                 // holds a callsign, often set by RX>CS). This app links
                 // reflectors and has no callsign routes, so the radio gives
                 // up after a few header-only packets.
                 self.note(format!(
-                    "the radio tried to call {} directly, which this app doesn't do. To talk on the reflector, set TO to CQCQCQ.",
+                    "the radio tried to call {} directly, which this app doesn't do. To talk on the reflector, set TO to a Gateway CQ such as /REF030C.",
                     trim(requested)
                 ))
                 .await;
@@ -752,6 +828,8 @@ impl State {
                 self.status.reflector.detail = None;
                 self.status.reflector.linked_since_unix = Some(unix_ms() / 1000);
                 self.dirty = true;
+                self.to_asked = None;
+                self.sync_radio_to().await;
             }
             DExtraEvent::Refused => {
                 self.status.reflector.state = "failed".into();
@@ -809,6 +887,9 @@ impl State {
             StreamEvent::Text { stream_id, text } => {
                 info!("{source} stream {stream_id:04X} message \"{text}\"")
             }
+            StreamEvent::Position { stream_id, .. } => {
+                info!("{source} stream {stream_id:04X} sent a GPS position")
+            }
             StreamEvent::End {
                 stream_id,
                 summary,
@@ -838,6 +919,8 @@ impl State {
                     rpt1: trim(h.rpt1),
                     rpt2: trim(h.rpt2),
                     text: None,
+                    lat: None,
+                    lon: None,
                     started_unix_ms: unix_ms(),
                     ended_unix_ms: None,
                     duration_ms: 0,
@@ -854,6 +937,17 @@ impl State {
                     return;
                 };
                 e.text = Some(text);
+                e.clone()
+            }
+            StreamEvent::Position {
+                stream_id,
+                position,
+            } => {
+                let Some(e) = self.heard.get_mut(&(source.into(), stream_id)) else {
+                    return;
+                };
+                e.lat = Some(position.lat);
+                e.lon = Some(position.lon);
                 e.clone()
             }
             StreamEvent::End {
@@ -916,9 +1010,9 @@ impl State {
             return;
         };
         let ur_text = trim(ur);
-        if !(ur_text.is_empty() || ur_text == "CQCQCQ") {
+        if !talks_to_reflector(&ur_text) {
             self.note(format!(
-                "not sent to the reflector: the radio's TO is \"{ur_text}\". Set TO to CQCQCQ to talk on the reflector."
+                "not sent to the reflector: the radio's TO is \"{ur_text}\". Set TO to a Gateway CQ such as /REF030C to talk on the reflector."
             ))
             .await;
             return;
@@ -1073,6 +1167,7 @@ async fn run(
         refused_stream: None,
         radio_calls: None,
         to_write_pending: false,
+        to_asked: None,
         heard: HashMap::new(),
         dirty: true,
     };
@@ -1109,6 +1204,7 @@ async fn run(
                     info!("command: echo test {}", if on { "on" } else { "off" });
                     st.replay.echo = on;
                     st.dirty = true;
+                    st.sync_radio_to().await;
                 }
                 Some(Command::Shutdown(done)) => {
                     st.unlink().await;
@@ -1176,6 +1272,21 @@ async fn run(
             };
             let s = st.status.clone();
             st.emit(ServiceEvent::Status(Box::new(s))).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::talks_to_reflector;
+
+    #[test]
+    fn calls_that_go_to_the_reflector() {
+        for ur in ["", "CQCQCQ", "/REF030C", "/XLX307A", "REF030 C", "XRF030 C"] {
+            assert!(talks_to_reflector(ur), "{ur:?}");
+        }
+        for ur in ["WJ3H", "N0CALL", "VO1WAR"] {
+            assert!(!talks_to_reflector(ur), "{ur:?}");
         }
     }
 }

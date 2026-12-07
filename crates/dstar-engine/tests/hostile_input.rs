@@ -179,5 +179,11 @@ fn list_parsers_never_panic() {
         let _ = guide::parse_dstarinfo_nets(&t);
         let _ = lookup::base_call(&t);
         let _ = lookup::country_for(&t);
+        let _ = dstar_engine::geo::parse_location(&t);
+        let _ = dstar_engine::geo::parse_gps_line(&t);
+        let _ = dstar_engine::geo::parse_gps_line(&format!("$GPRMC,{t}"));
+        let _ = dstar_engine::geo::parse_gps_line(&format!("$$CRC0000,A>B:!{t}"));
+        let _ = dstar_engine::geo::parse_gps_line(&format!("A>B:@{t}"));
+        let _ = dstar_engine::geo::grid_to_position(&t);
     }
 }

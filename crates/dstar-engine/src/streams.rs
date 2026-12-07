@@ -21,6 +21,11 @@ pub enum StreamEvent {
     },
     /// The stream's text message, once all of it has arrived.
     Text { stream_id: u16, text: String },
+    /// Where the station is, from the GPS data in its transmission.
+    Position {
+        stream_id: u16,
+        position: crate::geo::Position,
+    },
     End {
         stream_id: u16,
         header: Option<Header>,
@@ -33,6 +38,7 @@ pub enum StreamEvent {
 struct Active {
     header: Option<Header>,
     text_sent: Option<String>,
+    position_sent: Option<crate::geo::Position>,
     health: StreamHealth,
     slow: SlowDataDecoder,
 }
@@ -67,6 +73,7 @@ impl StreamTracker {
             Active {
                 header,
                 text_sent: None,
+                position_sent: None,
                 health: StreamHealth::new(now),
                 slow: SlowDataDecoder::new(),
             }
@@ -88,6 +95,15 @@ impl StreamTracker {
                         events.push(StreamEvent::Text {
                             stream_id: id,
                             text: t,
+                        });
+                    }
+                }
+                if let Some(p) = a.slow.position() {
+                    if a.position_sent != Some(p) {
+                        a.position_sent = Some(p);
+                        events.push(StreamEvent::Position {
+                            stream_id: id,
+                            position: p,
                         });
                     }
                 }

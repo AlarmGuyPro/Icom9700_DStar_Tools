@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="themes.css">
   <script>
     // Apply the saved theme before the page paints, to avoid a flash.
-    // data-mode is the light or dark mode actually in use, for the colour themes.
+    // data-mode is the light or dark mode actually in use, for the color themes.
     (function () {
       const d = document.documentElement;
       let t = null, p = null;
@@ -34,9 +34,11 @@
         <path d="M16 22v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
       </svg>
       <h1 class="brand-name">IC-9700 <b>D-STAR</b></h1>
+      <span class="brand-ver" id="brand-version" aria-label="App version"></span>
+      <button class="update-pill" id="update-pill" hidden title="Open the download page for the new version"></button>
     </div>
     <nav class="tabs" role="tablist" aria-label="Pages">
-      <button class="tab active" role="tab" id="tabbtn-listen" aria-controls="tab-listen" aria-selected="true" data-tab="listen">Listen</button>
+      <button class="tab active" role="tab" id="tabbtn-listen" aria-controls="tab-listen" aria-selected="true" data-tab="listen">Operate</button>
       <button class="tab" role="tab" id="tabbtn-setup" aria-controls="tab-setup" aria-selected="false" tabindex="-1" data-tab="setup">Setup</button>
       <button class="tab" role="tab" id="tabbtn-status" aria-controls="tab-status" aria-selected="false" tabindex="-1" data-tab="status">Status</button>
       <button class="tab" role="tab" id="tabbtn-debug" aria-controls="tab-debug" aria-selected="false" tabindex="-1" data-tab="debug">Debug</button>
@@ -47,15 +49,14 @@
         <button role="radio" data-theme-set="system" aria-checked="true" title="Follow the system" aria-label="System theme"><span aria-hidden="true" class="auto">Auto</span></button>
         <button role="radio" data-theme-set="dark" aria-checked="false" title="Dark theme" aria-label="Dark theme"><span aria-hidden="true">☾</span></button>
       </div>
-      <label class="palette" title="Colours"><span class="sr-only">Colours</span>
+      <label class="palette" title="Colors"><span class="sr-only">Colors</span>
         <select id="palette">
-          <option value="blue">Blue</option>
-          <option value="teal">Teal</option>
+          <option value="blue">Standard</option>
+          <option value="slate">Gray</option>
           <option value="green">Green</option>
-          <option value="purple">Purple</option>
           <option value="amber">Amber</option>
-          <option value="slate">Grey</option>
-          <option value="contrast">High contrast</option>
+          <option value="night">Night Red</option>
+          <option value="contrast">High Contrast</option>
         </select>
       </label>
       <div class="zoom" role="group" aria-label="Text size">
@@ -74,7 +75,7 @@
     </div>
     <!-- LISTEN -->
     <section id="tab-listen" class="page active" role="tabpanel" aria-labelledby="tabbtn-listen">
-      <h2 class="sr-only">Listen</h2>
+      <h2 class="sr-only">Operate</h2>
 
       <!-- Station strip: connect plus the short status -->
       <section class="card strip" aria-label="Station status">
@@ -110,8 +111,8 @@
         <div class="callout-icon" aria-hidden="true">i</div>
         <div class="callout-body">
           <h3 id="to-title">Your Radio's TO Is Set To <span id="to-value"></span></h3>
-          <p class="muted">That's the radio's own setting, not the app's link. The app decides which reflector you're on (see Reflector above). To talk on the reflector, TO must be <b>CQCQCQ</b>; listening works either way.</p>
-          <div class="row"><button class="primary" id="btn-set-to">Set TO to CQCQCQ</button><span class="small muted">or on the radio, choose TO › CQCQCQ.</span></div>
+          <p class="muted">The app sets this for you when it links, but the radio hasn't taken the change. To talk on the reflector, or to use the echo test, TO must be a Gateway CQ: a slash, then the reflector and module, such as <b id="to-example">/REF030C</b>. In Terminal Mode the radio keeps a plain CQCQCQ call to itself and never sends it to the app. Listening works either way.</p>
+          <div class="row"><button class="primary" id="btn-set-to">Set TO to /REF030C</button><span class="small muted">or on the radio, choose TO › Direct Input (UR) and enter it.</span></div>
           <div class="msg" id="to-msg" role="status"></div>
         </div>
       </div>
@@ -142,17 +143,18 @@
             <div class="where" id="now-where"></div>
             <div class="text" id="now-text"></div>
             <div class="meta" id="now-meta"></div>
+            <div class="net-check" id="now-net" role="status" aria-live="assertive" hidden></div>
           </section>
 
           <section class="card" aria-label="Reflector link">
             <label class="favpick">
-              <span class="label">Favourites</span>
+              <span class="label">Favorites</span>
               <select id="fav-pick"></select>
             </label>
             <div class="linkbar">
               <div class="current">
                 <div class="label">Reflector</div>
-                <div class="big"><span id="sel-name">Choose one</span> <button class="star-btn" id="sel-star" title="Add to favourites" aria-label="Add to favourites" aria-pressed="false">☆</button></div>
+                <div class="big"><span id="sel-name">Choose one</span> <button class="star-btn" id="sel-star" title="Add to favorites" aria-label="Add to favorites" aria-pressed="false">☆</button></div>
                 <div class="muted small" id="sel-detail" aria-live="polite"></div>
               </div>
               <label class="module">Module
@@ -167,12 +169,13 @@
           <section class="card" aria-labelledby="heard-h">
             <h3 id="heard-h">Recently Heard</h3>
             <div class="table-scroll" tabindex="0" role="region" aria-label="Recently heard table">
-              <table class="heard">
+              <table class="heard" id="heard-table">
                 <caption class="sr-only">Recently heard transmissions, newest first</caption>
-                <thead><tr><th>Time</th><th>Callsign</th><th>Where</th><th>Message</th><th>Length</th><th>Loss</th></tr></thead>
-                <tbody id="heard-body"><tr><td colspan="6" class="muted">Nothing yet.</td></tr></tbody>
+                <thead><tr><th>Time</th><th>Callsign</th><th>Where</th><th>Distance</th><th>Message</th><th>Length</th><th>Loss</th><th class="log-col"><span class="sr-only">Log</span></th></tr></thead>
+                <tbody id="heard-body"><tr><td colspan="8" class="muted">Nothing yet.</td></tr></tbody>
               </table>
             </div>
+            <div class="msg" id="heard-msg" role="status"></div>
           </section>
         </div>
 
@@ -195,7 +198,7 @@
             <button class="ghost small" id="nets-more" hidden></button>
           </section>
           <section class="card panel" aria-labelledby="favourites-h">
-            <h3 id="favourites-h">Favourites</h3>
+            <h3 id="favourites-h">Favorites</h3>
             <ul class="picks" id="favourites" aria-labelledby="favourites-h"><li class="muted small">Star a reflector to keep it here.</li></ul>
           </section>
           <section class="card panel" aria-labelledby="all-h">
@@ -215,8 +218,8 @@
       <h2 class="sr-only">Setup</h2>
       <div class="card welcome" id="welcome" hidden>
         <h3>Welcome</h3>
-        <p>Fill in your radio's address, its network login and your callsign, then follow the steps on the right. Once the radio connects, the app opens on the Listen page from then on.</p>
-        <p class="disclaimer"><b>Free, experimental software. Use at your own risk.</b> It comes with no warranty of any kind. You are responsible for your station and for operating within your licence. It is not made or supported by Icom. Full terms are under About This App on the Status page.</p>
+        <p>Fill in your radio's address, its network login and your callsign, then follow the steps on the right. Once the radio connects, the app opens on the Operate page from then on.</p>
+        <p class="disclaimer"><b>Free, experimental software. Use at your own risk.</b> It comes with no warranty of any kind. You are responsible for your station and for operating within your license. It is not made or supported by Icom. Full terms are under About This App on the Status page.</p>
       </div>
       <div class="grid">
         <div class="col">
@@ -238,6 +241,46 @@
                 <label class="check"><input type="checkbox" name="lookup_online"> Look up where stations are (city, state) in public callsign databases (RadioID.net, HamDB). The country always comes from the callsign.</label>
                 <label>Download new reflector lists every <input name="list_refresh_days" type="number" min="0" max="90" class="narrow"> days (0 = only by hand)</label>
               </details>
+              <fieldset class="logger">
+                <legend>Distance</legend>
+                <div class="logger-row">
+                  <label>Your location <input name="my_location" placeholder="grid square, e.g. FM18lv" class="medium"></label>
+                  <label>Show in
+                    <select name="distance_units">
+                      <option value="mi">miles</option>
+                      <option value="km">kilometers</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="muted small">A grid square (FM18lv) or latitude, longitude (38.9, -77.04). Leave it blank to use your callsign's location from QRZ or HamDB. The other station's place comes from the GPS data in its transmission when it sends some, otherwise from its QRZ or HamDB record. <span id="my-pos-note"></span></p>
+              </fieldset>
+              <fieldset class="logger">
+                <legend>QRZ.com Lookups</legend>
+                <div class="logger-row">
+                  <label>QRZ user name <input name="qrz_user" placeholder="your call" class="medium" autocomplete="off"></label>
+                  <label>QRZ password <input name="qrz_password" type="password" placeholder="QRZ password" class="medium" autocomplete="off"></label>
+                  <button type="button" id="btn-test-qrz">Test QRZ Login</button>
+                </div>
+                <div class="msg" id="qrz-msg" role="status"></div>
+                <p class="muted small">Optional. With a QRZ XML Data subscription the app shows each station's name and exact location, and uses it for distance. Use your QRZ.com sign-in, not the logbook API key. It is kept in this computer's keychain and only sent to QRZ. Needs "Look up where stations are" under More Options. Clear the user name and save to remove it.</p>
+              </fieldset>
+              <fieldset class="logger">
+                <legend>Logging Program</legend>
+                <label class="check"><input type="checkbox" name="logger_enabled"> Show a Log button on Recently Heard, to send that contact to my logging program over UDP</label>
+                <div class="logger-row">
+                  <label>Address <input name="logger_host" placeholder="127.0.0.1" class="medium"></label>
+                  <label>UDP port <input name="logger_port" type="number" min="1" max="65535" class="narrow"></label>
+                  <label>Format
+                    <select name="logger_format">
+                      <option value="wsjtx">WSJT-X (Log4OM, JTAlert, GridTracker, HRD via JTAlert)</option>
+                      <option value="adif">Plain ADIF over UDP</option>
+                    </select>
+                  </label>
+                  <button type="button" id="btn-test-logger">Test Logger</button>
+                </div>
+                <div class="msg" id="logger-msg" role="status"></div>
+                <p class="muted small">Test Logger checks the logging program is listening, then sends it a test contact with the callsign N0CALL for you to delete. 127.0.0.1 means a logger on this computer. WSJT-X format normally uses port 2237; HRD Logbook's ADIF input normally uses 2333. Each contact carries the callsign, date and time, mode DIGITALVOICE (D-STAR), name, location, grid square and distance if known, the reflector and the station's message.</p>
+              </fieldset>
               <div class="row">
                 <button type="submit" class="primary">Save</button>
                 <button type="button" id="btn-connect">Connect to radio</button>
@@ -275,17 +318,19 @@
       </div>
       <div class="card">
         <h3 id="st-read-h">Read From The Radio</h3>
-        <p class="muted small">Read over the network when the app connects. The app changes none of these, except the TO call sign when you press "Set TO to CQCQCQ" on the Listen page.</p>
+        <p class="muted small">Read over the network when the app connects. The app changes none of these, except the TO call sign when you press "Set TO" on the Operate page.</p>
         <table class="plain" aria-labelledby="st-read-h"><tbody id="radio-settings"></tbody></table>
       </div>
       <section class="card about" aria-labelledby="about-h">
         <h3 id="about-h">About This App</h3>
         <p>IC-9700 D-STAR <span id="about-version"></span> links an Icom IC-9700 to D-STAR reflectors over your network. It is free, open-source software under the GNU General Public License, version 3 or later.</p>
-        <p class="disclaimer"><b>Experimental software, use at your own risk.</b> It is provided "as is", without warranty of any kind, express or implied, including the warranties of merchantability and fitness for a particular purpose. The authors and contributors are not liable for any damage, loss or other consequence of using it, including damage to equipment and regulatory consequences. You are solely responsible for the operation of your station, including any transmission made while it runs, and for following the rules of your licence and your country.</p>
+        <p class="disclaimer"><b>Experimental software, use at your own risk.</b> It is provided "as is", without warranty of any kind, express or implied, including the warranties of merchantability and fitness for a particular purpose. The authors and contributors are not liable for any damage, loss or other consequence of using it, including damage to equipment and regulatory consequences. You are solely responsible for the operation of your station, including any transmission made while it runs, and for following the rules of your license and your country.</p>
         <p class="muted small">Not affiliated with, endorsed by or supported by Icom Inc., JARL, or any reflector or gateway network. Icom and IC-9700 are trademarks of Icom Inc.</p>
+        <p id="about-update" role="status" class="small"></p>
         <div class="about-links">
+          <button id="btn-check-update">Check For Updates</button>
           <button id="btn-project">Project Page And Source Code</button>
-          <button id="btn-licence">Full Licence</button>
+          <button id="btn-licence">Full License</button>
           <button id="btn-issues">Report A Problem</button>
         </div>
       </section>
@@ -328,15 +373,16 @@
           </ul>
           <p><b>If you hear nothing from Play Last Again:</b></p>
           <ol>
-            <li>Something must have been heard first. Check the Recently Heard list on the Listen page has an entry.</li>
-            <li>The Listen page should show Radio: Connected and Terminal Mode: On. If not, the Status page says what to do.</li>
+            <li>Something must have been heard first. Check the Recently Heard list on the Operate page has an entry.</li>
+            <li>The Operate page should show Radio: Connected and Terminal Mode: On. If not, the Status page says what to do.</li>
             <li>Turn up the radio's AF volume, and set the squelch so it's open on the band in use.</li>
             <li>Turn digital squelch off: press the radio's DSQL key or set it so DSQL/CSQL doesn't show. With it on, the radio mutes calls not addressed to you.</li>
             <li>Check "Voice frames sent to the radio" on the Status page goes up while it plays. If it does and you still hear nothing, check the radio's Gateway Repeater address is this computer (Setup step 4).</li>
           </ol>
           <p><b>If the echo test doesn't play you back:</b></p>
           <ol>
-            <li>Check the switch is on (the Listen page says so too) and talk for at least two seconds before letting go.</li>
+            <li>Check the switch is on (the Operate page says so too) and talk for at least two seconds before letting go.</li>
+            <li>The radio's TO must be a Gateway CQ, starting with a slash, such as /REF030C. With TO set to CQCQCQ the radio keeps the call to itself. The Operate page offers a button to set it.</li>
             <li>After you key up, the Status page should say "Radio has checked in: yes". If not, check the Terminal/AP Call Sign on the radio (Setup step 4).</li>
             <li>Allow the app through this computer's firewall on private networks (Setup step 5). The radio sends its audio to this computer on UDP ports 12345, 12346 and 40000.</li>
           </ol>

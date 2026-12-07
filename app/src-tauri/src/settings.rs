@@ -44,6 +44,18 @@ pub struct Settings {
     /// Look up where heard stations are (city, state) in public callsign
     /// databases. The country always comes from the callsign, offline.
     pub lookup_online: bool,
+    /// Send contacts to a logging program over UDP (the Log button).
+    pub logger_enabled: bool,
+    /// The logger's IPv4 address (127.0.0.1 when it runs on this computer).
+    pub logger_host: String,
+    pub logger_port: u16,
+    /// "wsjtx" (WSJT-X Logged ADIF message) or "adif" (plain ADIF record).
+    pub logger_format: String,
+    /// Where you are, for distances: a grid square ("FM18lv") or
+    /// "lat, lon". Blank means use your callsign's QRZ or HamDB location.
+    pub my_location: String,
+    /// "mi" or "km".
+    pub distance_units: String,
 }
 
 impl Default for Settings {
@@ -63,6 +75,12 @@ impl Default for Settings {
             favourites: vec![],
             restore_mode: None,
             lookup_online: true,
+            logger_enabled: false,
+            logger_host: "127.0.0.1".into(),
+            logger_port: 2237,
+            logger_format: "wsjtx".into(),
+            my_location: String::new(),
+            distance_units: "mi".into(),
         }
     }
 }
@@ -119,6 +137,14 @@ impl Settings {
             self.local_module = 'B';
         }
         self.firmware = self.firmware.trim().to_string();
+        self.logger_host = self.logger_host.trim().to_string();
+        if self.logger_format != "adif" {
+            self.logger_format = "wsjtx".into();
+        }
+        self.my_location = self.my_location.trim().to_string();
+        if self.distance_units != "km" {
+            self.distance_units = "mi".into();
+        }
     }
 }
 
@@ -175,6 +201,36 @@ pub fn forget_password() {
     if let Some(e) = entry(PASSWORD_KEY) {
         let _ = e.delete_credential();
     }
+}
+
+const QRZ_USER_KEY: &str = "qrz-user";
+const QRZ_PASSWORD_KEY: &str = "qrz-password";
+
+/// Saves the QRZ.com login, or removes it when the user name is blank.
+/// A blank password keeps the saved one.
+pub fn store_qrz_login(user: &str, password: &str) -> Result<(), String> {
+    if user.is_empty() {
+        for k in [QRZ_USER_KEY, QRZ_PASSWORD_KEY] {
+            if let Some(e) = entry(k) {
+                let _ = e.delete_credential();
+            }
+        }
+        return Ok(());
+    }
+    store(QRZ_USER_KEY, "QRZ user name", user)?;
+    if !password.is_empty() {
+        store(QRZ_PASSWORD_KEY, "QRZ password", password)?;
+    }
+    Ok(())
+}
+
+/// The saved QRZ.com user name and password, if both are there.
+pub fn load_qrz_login() -> Option<(String, String)> {
+    let user = entry(QRZ_USER_KEY)?.get_password().ok()?;
+    let password = entry(QRZ_PASSWORD_KEY)
+        .and_then(|e| e.get_password().ok())
+        .unwrap_or_default();
+    Some((user, password))
 }
 
 /// This session's password if one was typed, else the saved one.

@@ -5,6 +5,11 @@
 //! when the app is online: RadioID.net (worldwide, for stations with a
 //! DMR ID) and then HamDB (US and Canadian licences). Neither needs an
 //! account. Answers are cached for the session.
+//!
+//! With a QRZ.com login (an XML Data subscription gives the full record)
+//! QRZ is asked first, which adds the operator's name, grid square and
+//! coordinates. The login is kept by the app in the system credential
+//! store and only ever sent to QRZ over HTTPS.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -18,6 +23,11 @@ pub struct CallInfo {
     pub country: Option<String>,
     pub state: Option<String>,
     pub city: Option<String>,
+    /// The operator's name, from QRZ.
+    pub name: Option<String>,
+    pub grid: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
     /// Where city and state came from, if an online source answered.
     pub source: Option<String>,
 }
@@ -602,7 +612,20 @@ const PREFIXES: &[(&str, &str)] = &[
 pub struct Lookup {
     cache: Mutex<HashMap<String, CallInfo>>,
     agent: ureq::Agent,
+    qrz: Mutex<Qrz>,
 }
+
+#[derive(Default)]
+struct Qrz {
+    user: String,
+    password: String,
+    key: Option<String>,
+    /// Why the last sign-in failed, so it isn't retried on every lookup.
+    failed: Option<String>,
+}
+
+const QRZ_URL: &str = "https://xmldata.qrz.com/xml/current/";
+const AGENT: &str = concat!("ic9700-dstar-", env!("CARGO_PKG_VERSION"));
 
 impl Default for Lookup {
     fn default() -> Self {
@@ -619,7 +642,118 @@ impl Lookup {
                 .timeout(Duration::from_secs(6))
                 .user_agent(concat!("ic9700-dstar/", env!("CARGO_PKG_VERSION")))
                 .build(),
+            qrz: Mutex::new(Qrz::default()),
         }
+    }
+
+    /// Sets (or with blanks, removes) the QRZ login. Clears the cache so
+    /// stations are looked up again.
+    pub fn set_qrz_login(&self, user: &str, password: &str) {
+        let mut q = self.qrz.lock().unwrap();
+        if q.user == user && q.password == password {
+            return;
+        }
+        *q = Qrz {
+            user: user.trim().to_string(),
+            password: password.to_string(),
+            ..Default::default()
+        };
+        drop(q);
+        self.cache.lock().unwrap().clear();
+    }
+
+    pub fn has_qrz_login(&self) -> bool {
+        let q = self.qrz.lock().unwrap();
+        !q.user.is_empty() && !q.password.is_empty()
+    }
+
+    /// Signs in to QRZ and says what the account gives access to.
+    pub fn qrz_test(&self) -> Result<String, String> {
+        {
+            let mut q = self.qrz.lock().unwrap();
+            if q.user.is_empty() || q.password.is_empty() {
+                return Err("enter your QRZ user name and password first".into());
+            }
+            q.key = None;
+            q.failed = None;
+        }
+        let session = self.qrz_login()?;
+        self.cache.lock().unwrap().clear();
+        Ok(match session.sub_exp.as_deref() {
+            Some(x) if x.to_ascii_lowercase().contains("non-subscriber") => {
+                "Signed in, but this account has no XML Data subscription, so QRZ only gives name and country. Location and distance come from the free databases.".into()
+            }
+            Some(x) if !x.is_empty() => format!("Signed in. XML Data subscription until {x}."),
+            _ => "Signed in.".into(),
+        })
+    }
+
+    fn qrz_login(&self) -> Result<QrzSession, String> {
+        let (user, password) = {
+            let q = self.qrz.lock().unwrap();
+            (q.user.clone(), q.password.clone())
+        };
+        let text = self
+            .agent
+            .get(QRZ_URL)
+            .query("username", &user)
+            .query("password", &password)
+            .query("agent", AGENT)
+            .call()
+            .map_err(|e| format!("couldn't reach QRZ: {}", http_error(e)))?
+            .into_string()
+            .map_err(|e| format!("couldn't read QRZ's answer: {e}"))?;
+        let session = QrzSession::parse(&text);
+        let mut q = self.qrz.lock().unwrap();
+        match &session.key {
+            Some(k) => {
+                q.key = Some(k.clone());
+                q.failed = None;
+                Ok(session)
+            }
+            None => {
+                let why = session
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "QRZ did not sign you in".into());
+                q.failed = Some(why.clone());
+                Err(format!("QRZ: {why}"))
+            }
+        }
+    }
+
+    /// The station's QRZ record, signing in (again) when needed.
+    fn qrz(&self, call: &str) -> Option<CallInfo> {
+        let key = {
+            let q = self.qrz.lock().unwrap();
+            if q.user.is_empty() || q.password.is_empty() || q.failed.is_some() {
+                return None;
+            }
+            q.key.clone()
+        };
+        let key = match key {
+            Some(k) => k,
+            None => self.qrz_login().ok()?.key?,
+        };
+        let ask = |key: &str| -> Option<String> {
+            self.agent
+                .get(QRZ_URL)
+                .query("s", key)
+                .query("callsign", call)
+                .call()
+                .ok()?
+                .into_string()
+                .ok()
+        };
+        let mut text = ask(&key)?;
+        let session = QrzSession::parse(&text);
+        if session.key.is_none() {
+            // The session timed out or the key went bad: sign in again once.
+            self.qrz.lock().unwrap().key = None;
+            let key = self.qrz_login().ok()?.key?;
+            text = ask(&key)?;
+        }
+        qrz_record(&text)
     }
 
     pub fn lookup(&self, call: &str, online: bool) -> CallInfo {
@@ -638,6 +772,20 @@ impl Lookup {
         // Only plain callsigns go into a web address.
         let plain = base.len() <= 10 && base.chars().all(|c| c.is_ascii_alphanumeric());
         if online && plain {
+            if let Some(q) = self.qrz(&base) {
+                info.name = q.name;
+                info.grid = q.grid;
+                info.lat = q.lat;
+                info.lon = q.lon;
+                info.city = q.city;
+                info.state = q.state;
+                if q.country.is_some() {
+                    info.country = q.country;
+                }
+                info.source = Some("QRZ.com".into());
+            }
+        }
+        if online && plain && info.city.is_none() && info.state.is_none() {
             if let Some((city, state, country, source)) =
                 self.radioid(&base).or_else(|| self.hamdb(&base))
             {
@@ -647,6 +795,14 @@ impl Lookup {
                     info.country = country;
                 }
                 info.source = Some(source.into());
+            }
+        }
+        // No coordinates yet: HamDB has them for US and Canadian stations.
+        if online && plain && info.lat.is_none() && info.grid.is_none() {
+            if let Some((grid, lat, lon)) = self.hamdb_position(&base) {
+                info.grid = grid;
+                info.lat = lat;
+                info.lon = lon;
             }
         }
         self.cache.lock().unwrap().insert(base, info.clone());
@@ -709,6 +865,113 @@ impl Lookup {
     }
 }
 
+impl Lookup {
+    /// Grid square and coordinates from HamDB (US and Canadian licences).
+    fn hamdb_position(&self, call: &str) -> Option<(Option<String>, Option<f64>, Option<f64>)> {
+        let url = format!("https://api.hamdb.org/{call}/json/ic9700-dstar");
+        let v: serde_json::Value = self
+            .agent
+            .get(&url)
+            .call()
+            .ok()?
+            .into_string()
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())?;
+        let c = v.get("hamdb")?.get("callsign")?;
+        let s = |k: &str| {
+            c.get(k)
+                .and_then(|x| x.as_str())
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty() && x != "NOT_FOUND")
+        };
+        s("call")?;
+        let lat = s("lat").and_then(|x| x.parse::<f64>().ok());
+        let lon = s("lon").and_then(|x| x.parse::<f64>().ok());
+        let pos = match (lat, lon) {
+            (Some(a), Some(o)) => crate::geo::Position::new(a, o),
+            _ => None,
+        };
+        let grid = s("grid").filter(|g| crate::geo::grid_to_position(g).is_some());
+        if pos.is_none() && grid.is_none() {
+            return None;
+        }
+        Some((grid, pos.map(|p| p.lat), pos.map(|p| p.lon)))
+    }
+}
+
+/// An HTTP error without the request address, which can hold the password.
+fn http_error(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Status(code, _) => format!("HTTP {code}"),
+        ureq::Error::Transport(t) => t.kind().to_string(),
+    }
+}
+
+/// The Session part of a QRZ answer.
+#[derive(Debug, Default, PartialEq)]
+struct QrzSession {
+    key: Option<String>,
+    error: Option<String>,
+    sub_exp: Option<String>,
+}
+
+impl QrzSession {
+    fn parse(xml: &str) -> QrzSession {
+        let session = xml_tag(xml, "Session").unwrap_or_default();
+        QrzSession {
+            key: xml_tag(&session, "Key"),
+            error: xml_tag(&session, "Error"),
+            sub_exp: xml_tag(&session, "SubExp"),
+        }
+    }
+}
+
+/// The Callsign part of a QRZ answer, if it found the station.
+fn qrz_record(xml: &str) -> Option<CallInfo> {
+    let c = xml_tag(xml, "Callsign")?;
+    let f = |k: &str| xml_tag(&c, k);
+    let call = f("call")?;
+    let name = [f("fname"), f("name")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let lat = f("lat").and_then(|x| x.parse::<f64>().ok());
+    let lon = f("lon").and_then(|x| x.parse::<f64>().ok());
+    let pos = match (lat, lon) {
+        (Some(a), Some(o)) => crate::geo::Position::new(a, o),
+        _ => None,
+    };
+    Some(CallInfo {
+        callsign: call,
+        country: f("country"),
+        state: f("state"),
+        city: f("addr2"),
+        name: Some(name).filter(|n| !n.is_empty()),
+        grid: f("grid").filter(|g| crate::geo::grid_to_position(g).is_some()),
+        lat: pos.map(|p| p.lat),
+        lon: pos.map(|p| p.lon),
+        source: Some("QRZ.com".into()),
+    })
+}
+
+/// The text inside the first <tag>...</tag>, with entities decoded.
+/// QRZ's answers are flat and simple enough not to need an XML parser.
+fn xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = start + xml[start..].find(&close)?;
+    let v = xml[start..end]
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    let v = v.trim().to_string();
+    (!v.is_empty()).then_some(v)
+}
+
 fn title_case(s: &str) -> String {
     s.split(' ')
         .map(|w| {
@@ -725,6 +988,48 @@ fn title_case(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qrz_answers() {
+        let login = r#"<?xml version="1.0" ?>
+<QRZDatabase version="1.34" xmlns="http://xmldata.qrz.com">
+  <Session>
+    <Key>2331uf894c4bd29f3923f3bacf02c532d7bd9</Key>
+    <Count>123</Count>
+    <SubExp>Wed Jan 1 12:34:03 2027</SubExp>
+    <GMTime>Sun Dec  7 22:21:14 2026</GMTime>
+  </Session>
+</QRZDatabase>"#;
+        let s = QrzSession::parse(login);
+        assert_eq!(
+            s.key.as_deref(),
+            Some("2331uf894c4bd29f3923f3bacf02c532d7bd9")
+        );
+        assert_eq!(s.sub_exp.as_deref(), Some("Wed Jan 1 12:34:03 2027"));
+        assert_eq!(s.error, None);
+
+        let bad = "<QRZDatabase><Session><Error>Username/password incorrect</Error></Session></QRZDatabase>";
+        let s = QrzSession::parse(bad);
+        assert_eq!(s.key, None);
+        assert_eq!(s.error.as_deref(), Some("Username/password incorrect"));
+
+        let rec = r#"<QRZDatabase><Callsign>
+  <call>N0CALL</call><fname>Pat &amp; Sam</fname><name>Example</name>
+  <addr2>Springfield</addr2><state>VA</state><country>United States</country>
+  <lat>38.789</lat><lon>-77.187</lon><grid>FM18jt</grid>
+</Callsign><Session><Key>abc</Key></Session></QRZDatabase>"#;
+        let c = qrz_record(rec).unwrap();
+        assert_eq!(c.callsign, "N0CALL");
+        assert_eq!(c.name.as_deref(), Some("Pat & Sam Example"));
+        assert_eq!(c.city.as_deref(), Some("Springfield"));
+        assert_eq!(c.grid.as_deref(), Some("FM18jt"));
+        assert_eq!(c.lat, Some(38.789));
+        assert_eq!(c.lon, Some(-77.187));
+
+        let missing = "<QRZDatabase><Session><Error>Not found: N0CALL</Error><Key>abc</Key></Session></QRZDatabase>";
+        assert!(qrz_record(missing).is_none());
+        assert_eq!(QrzSession::parse(missing).key.as_deref(), Some("abc"));
+    }
 
     #[test]
     fn countries_from_prefixes() {

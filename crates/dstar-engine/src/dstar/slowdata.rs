@@ -3,7 +3,8 @@
 //! Frame 0 of each superframe carries the sync pattern. The other frames
 //! are scrambled and pair up into 6-byte blocks whose first byte says what
 //! the block holds. Type 0x4n is the 20-character text message, sent in four
-//! 5-character pieces (n = 0..3).
+//! 5-character pieces (n = 0..3). Type 0x3n is GPS data: n bytes (1..5)
+//! of NMEA sentences or a D-PRS (APRS) report, one line at a time.
 
 use super::SYNC_SLOW_DATA;
 
@@ -24,7 +25,14 @@ pub struct SlowDataDecoder {
     half: Option<(u8, [u8; 3])>,
     text: [u8; 20],
     have: [bool; 4],
+    /// GPS data received since the last line break.
+    gps_line: Vec<u8>,
+    /// The latest position the GPS data reported.
+    position: Option<crate::geo::Position>,
 }
+
+/// GPS lines longer than this are junk and are dropped.
+const MAX_GPS_LINE: usize = 256;
 
 impl SlowDataDecoder {
     pub fn new() -> Self {
@@ -32,6 +40,8 @@ impl SlowDataDecoder {
             half: None,
             text: [b' '; 20],
             have: [false; 4],
+            gps_line: Vec::new(),
+            position: None,
         }
     }
 
@@ -58,10 +68,36 @@ impl SlowDataDecoder {
                         self.text[idx * 5..idx * 5 + 5].copy_from_slice(&block[1..6]);
                         self.have[idx] = true;
                     }
+                } else if block[0] & 0xF0 == 0x30 {
+                    let n = ((block[0] & 0x0F) as usize).min(5);
+                    for &b in &block[1..1 + n] {
+                        self.gps_byte(b);
+                    }
                 }
             }
             _ => {}
         }
+    }
+
+    fn gps_byte(&mut self, b: u8) {
+        if b == b'\r' || b == b'\n' {
+            if !self.gps_line.is_empty() {
+                let line = String::from_utf8_lossy(&self.gps_line).to_string();
+                if let Some(p) = crate::geo::parse_gps_line(&line) {
+                    self.position = Some(p);
+                }
+                self.gps_line.clear();
+            }
+        } else if self.gps_line.len() < MAX_GPS_LINE {
+            self.gps_line.push(b);
+        } else {
+            self.gps_line.clear();
+        }
+    }
+
+    /// The station's position, if its GPS data has reported one.
+    pub fn position(&self) -> Option<crate::geo::Position> {
+        self.position
     }
 
     /// The text message once all four pieces have arrived.
@@ -143,5 +179,25 @@ mod tests {
             dec.push(seq + 1, &scramble([b[3], b[4], b[5]]));
         }
         assert_eq!(dec.text().as_deref(), Some("Tokoroa New Zealand"));
+    }
+
+    #[test]
+    fn reads_gps_position() {
+        let line = b"$$CRC6F5E,N0CALL>API970,DSTAR*:!3854.47N/07702.00W>\r";
+        let mut dec = SlowDataDecoder::new();
+        let mut seq = 1u8;
+        for chunk in line.chunks(5) {
+            let mut b = [0x30 | chunk.len() as u8, 0x66, 0x66, 0x66, 0x66, 0x66];
+            b[1..1 + chunk.len()].copy_from_slice(chunk);
+            if seq > 19 {
+                dec.push(0, &SYNC_SLOW_DATA);
+                seq = 1;
+            }
+            dec.push(seq, &scramble([b[0], b[1], b[2]]));
+            dec.push(seq + 1, &scramble([b[3], b[4], b[5]]));
+            seq += 2;
+        }
+        let p = dec.position().expect("position");
+        assert!((p.lat - 38.9078).abs() < 1e-3 && (p.lon + 77.0333).abs() < 1e-3);
     }
 }

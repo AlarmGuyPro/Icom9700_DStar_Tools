@@ -99,4 +99,10 @@ main:focus { outline: none; }
 .table-scroll table { min-width: 100%; }
 #heard-body td.clip { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #heard-body td:first-child { white-space: nowrap; }
+#heard-body td.dist { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #heard-body td:nth-child(2) { max-width: 8em; overflow-wrap: anywhere; }
+
+/* Phone width: drop the Length column of Recently Heard to fit. */
+@media (max-width: 480px) {
+  #heard-table th:nth-child(6), #heard-body td:nth-child(6) { display: none; }
+}

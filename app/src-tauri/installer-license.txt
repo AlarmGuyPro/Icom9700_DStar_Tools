@@ -16,14 +16,14 @@ inability to use this software.
 YOUR RESPONSIBILITY. You use this software entirely at your own risk.
 You are solely responsible for the operation of your station, including
 any transmission made while it is running, and for complying with the
-rules of your amateur radio licence and your country.
+rules of your amateur radio license and your country.
 
 NOT AFFILIATED. This project is not affiliated with, endorsed by or
 supported by Icom Inc., JARL, or any reflector or gateway network. Icom
 and IC-9700 are trademarks of Icom Inc.
 
 The software is licensed under the GNU General Public License, version 3
-or later, which follows. Sections 15 and 16 of that licence set out the
+or later, which follows. Sections 15 and 16 of that license set out the
 disclaimer of warranty and limitation of liability in full.
 
 Source code: https://github.com/AlarmGuyPro/Icom9700_DStar_Tools

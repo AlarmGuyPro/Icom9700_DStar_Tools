@@ -23,6 +23,7 @@ pub mod directory;
 pub mod dplus;
 pub mod dstar;
 pub mod g3;
+pub mod geo;
 pub mod guide;
 pub mod health;
 pub mod hosts;

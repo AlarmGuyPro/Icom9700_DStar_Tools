@@ -13,18 +13,25 @@ reflectors over the internet using the DPlus and DExtra protocols.
 > **Experimental software, use at your own risk.** This is a free hobby
 > project, provided "as is" with **no warranty of any kind**. It is not made,
 > endorsed or supported by Icom. You are responsible for how your station is
-> operated and for following your amateur radio licence. See
+> operated and for following your amateur radio license. See
 > [Disclaimer](#disclaimer).
 
 ## Features
 
 * **Reflector linking in one click:** pick a reflector from a list of every
   known REF, XRF and XLX reflector, a "good first stops" list, upcoming nets,
-  your favourites, or by searching by name, country, net or group. Picking a
+  your favorites, or by searching by name, country, net or group. Picking a
   new reflector drops the old link first.
 * **Who is talking:** callsign, location (from the callsign, optionally
   looked up on RadioID.net and HamDB), the D-STAR text message, and a
   recently heard list with signal-quality figures.
+* **Distance and bearing:** how far away each station is, in miles or
+  kilometers, from the GPS position in its transmission when it sends one,
+  otherwise from its callsign record.
+* **QRZ.com lookups (optional):** sign in with your own QRZ account (an XML
+  Data subscription gives the full record) to see each station's name and
+  exact location. The login is kept in the system credential store and only
+  sent to QRZ.
 * **Guided radio setup:** the exact IC-9700 menu paths and values for
   Terminal Mode, each step turning green once the app can see it is right.
 * **Smooth audio:** a playout buffer that rides out network jitter, holds a
@@ -36,9 +43,15 @@ reflectors over the internet using the DPlus and DExtra protocols.
   store (Windows Credential Manager, macOS Keychain or the Linux Secret
   Service), never in plain files or logs. The gateway only accepts packets
   from your radio.
-* **Accessible:** light and dark modes, seven colour themes including high
-  contrast, adjustable text size, keyboard navigation and screen reader
-  announcements.
+* **On-air check:** while you transmit, the app shows whether your voice is
+  actually reaching it and which reflector it's going to.
+* **Logging:** a Log button on Recently Heard sends the contact to your
+  logging program over UDP, as a WSJT-X "Logged ADIF" message (Log4OM,
+  JTAlert, GridTracker, HRD via JTAlert) or a plain ADIF record, with the
+  name, grid square and distance when they are known.
+* **Accessible:** light and dark modes, color themes including Night Red
+  and High Contrast, panels you can fold away, adjustable text size,
+  keyboard navigation and screen reader announcements.
 * **Diagnostics:** stream health, playout statistics, logs and a one-click
   diagnostics zip for troubleshooting.
 
@@ -72,8 +85,9 @@ The installers are not code-signed, so the first launch shows a warning:
    callsign on the **Setup** page, and press **Connect**.
 4. Follow the Setup page's steps to put the radio in **Terminal Mode** with
    the Internal Gateway pointing at your computer.
-5. Pick a reflector on the **Listen** page. To talk, set the radio's TO to
-   CQCQCQ and key up.
+5. Pick a reflector on the **Operate** page. To talk, set the radio's TO to a
+   Gateway CQ for the reflector, such as `/REF030C` (the app has a button for
+   it), and key up. In Terminal Mode a plain CQCQCQ stays on the radio.
 
 REF reflectors use the DPlus network, which needs your callsign registered
 with the D-STAR gateway system. XRF and XLX reflectors work without it.
@@ -83,7 +97,7 @@ with the D-STAR gateway system. XRF and XLX reflectors work without it.
 * An Icom IC-9700 (tested on firmware 1.50) on the same network as the
   computer, wired Ethernet recommended.
 * Windows 10/11, macOS 10.15 or later, or a 64-bit x86 Linux desktop.
-* An amateur radio licence that permits D-STAR operation.
+* An amateur radio license that permits D-STAR operation.
 
 ## Disclaimer
 
@@ -98,7 +112,7 @@ consequences, arising from the use of or inability to use this software.
 
 * You are solely responsible for the operation of your station, including
   any transmission made while this software is running, and for complying
-  with the rules of your licence and your country.
+  with the rules of your license and your country.
 * Before relying on it, test it in a way that cannot cause harm (for example
   listening only, or a low-power test).
 * This project is not affiliated with, endorsed by or supported by Icom

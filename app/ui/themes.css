@@ -1,75 +1,118 @@
-/* Colour themes. Each one has a light and a dark version; the theme
-   buttons in the header (light, auto, dark) pick between them, and
-   data-mode on <html> says which one is in use. "Blue" is the default
-   palette in style.css. "High contrast" uses black, white and strong
-   colours with thicker borders, for low vision. */
+/* Look and colour themes.
+   The look is flat and panel-based: square-ish panels with a title bar,
+   plain borders and no gradients or glow. Each theme has a light and a
+   dark version, picked by the light/auto/dark buttons (data-mode on
+   <html> says which is in use). Night Red is always dark and keeps
+   everything red, to protect night vision. High Contrast is black and
+   white with strong colours and thicker borders. */
 
-:root[data-palette="teal"][data-mode="light"] {
-  --bg: #eaf4f3; --card-2: #f2f8f7; --line: #d3e4e2;
-  --accent: #0b6e69; --accent-2: #1d5f99;
-  --head-1: #0b2624; --head-2: #12514c;
+:root {
+  --panel-head: #e6eaf0;
+  --head-text: #ffffff;
+  --head-muted: rgba(255, 255, 255, .72);
+  --update-bg: #ffd24a;
+  --update-text: #1d1600;
 }
-:root[data-palette="teal"][data-mode="dark"] {
-  --bg: #091413; --card: #10201f; --card-2: #162a28; --line: #23403d;
-  --accent: #3cc4b7; --accent-2: #6fb3f0; --accent-text: #04110f;
-  --head-1: #061514; --head-2: #0f3b37;
+:root[data-mode="dark"] { --panel-head: #1d2632; }
+
+/* ---------- the flat look, for every theme ---------- */
+.top { background: var(--head-2); box-shadow: none; border-bottom: 1px solid var(--line); color: var(--head-text); }
+.top .tab { color: var(--head-muted); }
+.top .tab:hover, .top .tab.active { color: var(--head-text); }
+.top .tab.active { box-shadow: inset 0 -3px 0 var(--accent-2); border-radius: 4px 4px 0 0; }
+.card { border-radius: 4px; box-shadow: none; }
+.chip { border-radius: 4px; }
+.now { background: var(--card); }
+.loss, .badge, .steps .state { border-radius: 3px; }
+button, select, input { border-radius: 4px; }
+button.primary { background: var(--accent); }
+.key { background: var(--head-2); border-radius: 3px; box-shadow: none; }
+.key.wide { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+
+/* A panel: a card whose first child is its heading gets a title bar. */
+.card > h3:first-child,
+.card > .all-head:first-child {
+  margin: -12px -14px 10px; padding: 7px 14px; min-height: 36px;
+  background: var(--panel-head); border-bottom: 1px solid var(--line);
+  border-radius: 4px 4px 0 0; display: flex; align-items: center; gap: 8px;
+}
+.card > .all-head:first-child h3 { margin: 0; }
+.card.collapsed > h3:first-child,
+.card.collapsed > .all-head:first-child { margin-bottom: -12px; border-bottom: 0; border-radius: 4px; }
+.card.collapsed > :not(:first-child) { display: none !important; }
+.collapse-btn {
+  margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer;
+  padding: 2px 6px; font-size: 14px; line-height: 1; min-width: 28px;
+}
+.collapse-btn:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.collapse-btn .chev { display: block; transition: transform .15s; }
+.card.collapsed .collapse-btn .chev { transform: rotate(-90deg); }
+
+/* ---------- themes ---------- */
+:root[data-palette="slate"][data-mode="light"] {
+  --bg: #eceef0; --card-2: #f4f5f6; --line: #d3d7dc; --panel-head: #e1e4e8;
+  --accent: #36536f; --accent-2: #2f6f86;
+  --head-1: #22282f; --head-2: #2d343c;
+}
+:root[data-palette="slate"][data-mode="dark"] {
+  --bg: #111315; --card: #1a1d21; --card-2: #212429; --line: #343a42; --panel-head: #23272d;
+  --accent: #a9bdd2; --accent-2: #8fc6d6; --accent-text: #0f1114;
+  --head-1: #0c0e11; --head-2: #1c2026;
 }
 
 :root[data-palette="green"][data-mode="light"] {
-  --bg: #edf4ea; --card-2: #f4f8f2; --line: #d8e5d3;
+  --bg: #ebf0e8; --card-2: #f3f6f1; --line: #d1dccb; --panel-head: #dfe8da;
   --accent: #2b6e1f; --accent-2: #0f6e5c;
-  --head-1: #13240d; --head-2: #2a5120;
+  --head-1: #172a12; --head-2: #23401b;
 }
 :root[data-palette="green"][data-mode="dark"] {
-  --bg: #0c130a; --card: #141f11; --card-2: #1a2916; --line: #2a3d24;
+  --bg: #0b110a; --card: #121a10; --card-2: #182315; --line: #2a3a24; --panel-head: #18241a;
   --accent: #7fd06a; --accent-2: #4fc7ad; --accent-text: #0a1407;
-  --head-1: #0a1407; --head-2: #23421b;
-}
-
-:root[data-palette="purple"][data-mode="light"] {
-  --bg: #f1eef8; --card-2: #f7f5fb; --line: #e1dbef;
-  --accent: #6236b8; --accent-2: #a02b7d;
-  --head-1: #1c1233; --head-2: #432a7a;
-}
-:root[data-palette="purple"][data-mode="dark"] {
-  --bg: #100c19; --card: #1a1426; --card-2: #221a31; --line: #352a4a;
-  --accent: #b49bf7; --accent-2: #f08ccf; --accent-text: #120a22;
-  --head-1: #0f0a1c; --head-2: #35215f;
+  --head-1: #081006; --head-2: #142211;
 }
 
 :root[data-palette="amber"][data-mode="light"] {
-  --bg: #f8f1ea; --card-2: #fbf7f2; --line: #ece0d2;
-  --accent: #a3460f; --accent-2: #7a5a00;
-  --head-1: #2a150a; --head-2: #6a2f0e;
+  --bg: #f4efe8; --card-2: #f9f6f1; --line: #e2d7c8; --panel-head: #ece2d4;
+  --accent: #9a4a10; --accent-2: #6f5500;
+  --head-1: #2a1a0c; --head-2: #3f2611;
 }
 :root[data-palette="amber"][data-mode="dark"] {
-  --bg: #15100b; --card: #201912; --card-2: #2a2118; --line: #403326;
+  --bg: #120e09; --card: #1b150f; --card-2: #231b14; --line: #3c3024; --panel-head: #241c13;
   --accent: #f5a05a; --accent-2: #e8c34f; --accent-text: #1a0d03;
-  --head-1: #170c05; --head-2: #522710;
+  --head-1: #0f0904; --head-2: #24180d;
 }
 
-:root[data-palette="slate"][data-mode="light"] {
-  --bg: #eef0f2; --card-2: #f5f6f7; --line: #dcdfe3;
-  --accent: #3b4b5e; --accent-2: #2f5f73;
-  --head-1: #1a1f26; --head-2: #3a4552;
+/* Night Red: red on black whatever the light/dark setting, so a glance at
+   the screen doesn't spoil your night vision. */
+:root[data-palette="night"] {
+  color-scheme: dark;
+  --bg: #000000; --card: #070000; --card-2: #110202; --text: #ff4a3d; --muted: #c0362c; --line: #3d0c08;
+  --panel-head: #160302;
+  --accent: #ff5a48; --accent-2: #ff7b5c; --accent-text: #000000;
+  --ok: #ff8a66; --ok-bg: #200602; --warn: #ffb199; --warn-bg: #2a0904; --bad: #ff2a1a; --bad-bg: #2e0503; --bad-text: #000000;
+  --idle: #6d1a12; --talk: #ff6a4d; --talk-bg: #2a0904;
+  --head-1: #000000; --head-2: #0b0000; --head-text: #ff4a3d; --head-muted: #b8342a;
+  --update-bg: #ff4a3d; --update-text: #000000;
+  --shadow: none;
 }
-:root[data-palette="slate"][data-mode="dark"] {
-  --bg: #0f1114; --card: #181b20; --card-2: #1f2329; --line: #313740;
-  --accent: #b5c3d4; --accent-2: #8fc6d6; --accent-text: #0f1114;
-  --head-1: #0c0e11; --head-2: #2b333d;
-}
+:root[data-palette="night"] .brand b, :root[data-palette="night"] .logo { color: #ff4a3d; }
+:root[data-palette="night"] .theme button, :root[data-palette="night"] .zoom button,
+:root[data-palette="night"] .palette select { color: #ff4a3d; }
+:root[data-palette="night"] .palette option { color: #ff4a3d; background: #000; }
+:root[data-palette="night"] .switch span::after { background: #ff4a3d; }
+:root[data-palette="night"] img, :root[data-palette="night"] svg { filter: none; }
 
 :root[data-palette="contrast"][data-mode="light"] {
-  --bg: #ffffff; --card: #ffffff; --card-2: #f0f0f0; --text: #000000; --muted: #222222; --line: #000000;
+  --bg: #ffffff; --card: #ffffff; --card-2: #f0f0f0; --text: #000000; --muted: #222222; --line: #000000; --panel-head: #e6e6e6;
   --accent: #0030b0; --accent-2: #00553a; --accent-text: #ffffff;
   --ok: #005c1f; --ok-bg: #d8f5df; --warn: #6b3500; --warn-bg: #ffe9c4; --bad: #a00000; --bad-bg: #ffdada;
   --idle: #555555; --talk: #7a3d00; --talk-bg: #ffe9c4;
   --head-1: #000000; --head-2: #000000; --shadow: none;
 }
 :root[data-palette="contrast"][data-mode="dark"] {
-  --bg: #000000; --card: #000000; --card-2: #141414; --text: #ffffff; --muted: #e6e6e6; --line: #ffffff;
+  --bg: #000000; --card: #000000; --card-2: #141414; --text: #ffffff; --muted: #e6e6e6; --line: #ffffff; --panel-head: #1a1a1a;
   --accent: #ffd400; --accent-2: #5ee0ff; --accent-text: #000000;
-  --ok: #6dff8e; --ok-bg: #002a10; --warn: #ffd400; --warn-bg: #2e2600; --bad: #ff8a8a; --bad-bg: #330000;
+  --ok: #6dff8e; --ok-bg: #002a10; --warn: #ffd400; --warn-bg: #2e2600; --bad: #ff8a8a; --bad-bg: #330000; --bad-text: #000000;
   --idle: #b3b3b3; --talk: #ffd400; --talk-bg: #2e2600;
   --head-1: #000000; --head-2: #000000; --shadow: none;
 }
@@ -86,28 +129,22 @@
 :root[data-palette="contrast"] .top :focus-visible { outline-color: #ffd400; }
 :root[data-palette="contrast"] input::placeholder { color: var(--muted); }
 
-/* ---------- colour picker in the header ---------- */
+/* ---------- color picker in the header ---------- */
 .palette select {
-  font: inherit; font-size: 12px; color: #fff; background: rgba(255, 255, 255, .08);
-  border: 0; border-radius: 8px; padding: 5px 8px; cursor: pointer;
+  font: inherit; font-size: 12px; color: var(--head-text); background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .18); padding: 4px 8px; cursor: pointer;
 }
 .palette select:hover { background: rgba(255, 255, 255, .14); }
 .palette option { color: #142033; background: #ffffff; }
 
-/* ---------- reflector picker: one card per section ---------- */
-.picker .panel { border-top: 4px solid var(--accent); padding-top: 12px; }
-.picker .panel h3 { color: var(--accent); }
+/* ---------- reflector picker ---------- */
 .picker .panel .picks { margin-bottom: 0; }
 .picker .panel > .muted.small:empty { display: none; }
-
-/* Find a reflector stands out: tinted card, big search box. */
-.picker .find { background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
-.picker .find h3 { font-size: 16px; }
+.picker .find .hint { margin: 0 0 8px; color: var(--text); font-size: 13px; }
 .picker .find label { cursor: pointer; }
 .find-icon { font-size: 1.2em; }
-.picker .find .hint { margin: 0 0 8px; color: var(--text); font-size: 13px; }
 #search {
-  width: 100%; font-size: 15px; padding: 9px 12px; border-radius: 8px;
+  width: 100%; font-size: 15px; padding: 9px 12px;
   border: 2px solid var(--accent); background: var(--card); color: var(--text);
 }
 #search::placeholder { color: var(--muted); opacity: 1; }
@@ -132,3 +169,34 @@ tr.attention td:first-child { color: var(--text); font-weight: 600; border-left:
 /* ---------- disclaimer and About ---------- */
 .disclaimer { padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); border-left: 4px solid var(--warn); font-size: 13px; }
 .about-links { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- on air: red edge, and whether the network part works ---------- */
+.now.tx { border: 3px solid var(--bad); }
+.now.tx .call { color: var(--bad); }
+.net-check {
+  display: inline-block; margin-top: 10px; padding: 5px 12px; border-radius: 4px;
+  font-weight: 700; letter-spacing: .02em;
+}
+.net-check[hidden] { display: none; }
+.net-check.ok { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok); }
+.net-check.warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn); }
+
+/* ---------- version and update in the header ---------- */
+.brand-ver { font-size: 12px; color: var(--head-muted); font-variant-numeric: tabular-nums; }
+.update-pill {
+  font: inherit; font-size: 12px; font-weight: 600; border: 0; border-radius: 4px; padding: 3px 10px;
+  background: var(--update-bg); color: var(--update-text); cursor: pointer;
+}
+.update-pill[hidden] { display: none; }
+
+/* ---------- logging program ---------- */
+fieldset.logger { border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px 4px; margin: 12px 0; }
+fieldset.logger legend { font-weight: 600; padding: 0 4px; }
+.logger-row { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.logger-row label { flex: 0 1 auto; }
+input.medium { width: 10em; }
+.log-col { width: 1%; white-space: nowrap; }
+.log-btn { padding: 2px 8px; font-size: 12px; }
+.log-btn.done { color: var(--ok); border-color: var(--ok); }
+.now.tx .onair { background: var(--bad); color: var(--bad-text, #fff); }
+.now.tx .pulse { background: currentColor; }
