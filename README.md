@@ -72,8 +72,9 @@ The installers are not code-signed, so the first launch shows a warning:
    callsign on the **Setup** page, and press **Connect**.
 4. Follow the Setup page's steps to put the radio in **Terminal Mode** with
    the Internal Gateway pointing at your computer.
-5. Pick a reflector on the **Listen** page. To talk, set the radio's TO to
-   CQCQCQ and key up.
+5. Pick a reflector on the **Listen** page. To talk, set the radio's TO to a
+   Gateway CQ for the reflector, such as `/REF030C` (the app has a button for
+   it), and key up. In Terminal Mode a plain CQCQCQ stays on the radio.
 
 REF reflectors use the DPlus network, which needs your callsign registered
 with the D-STAR gateway system. XRF and XLX reflectors work without it.

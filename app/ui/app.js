@@ -414,7 +414,7 @@ function renderStatus() {
   if (linked && f.name) {
     $("sel-name").textContent = `${f.name} ${f.module}`;
     $("sel-detail").textContent = f.state === "linked"
-      ? `Linked over ${f.protocol === "dplus" ? "DPlus" : "DExtra"} via ${f.host || f.address}. To talk, set the radio's TO to CQCQCQ and key up.`
+      ? `Linked over ${f.protocol === "dplus" ? "DPlus" : "DExtra"} via ${f.host || f.address}. To talk, set the radio's TO to ${talkTo()} and key up.`
       : (f.detail || "Linking…");
   } else if (f.state === "failed") {
     $("sel-detail").textContent = f.detail || "The link failed.";
@@ -586,20 +586,35 @@ $("btn-link").addEventListener("click", async () => {
 });
 
 // ---------- radio TO field ----------
+// In Terminal Mode the radio only sends a call to the app when TO is a
+// Gateway CQ: "/" then a reflector and module, such as /REF030C. A plain
+// CQCQCQ is a local call and never leaves the radio.
+function talkTo() {
+  const f = status?.reflector || {};
+  const linked = f.name && (f.state === "linked" || f.state === "linking");
+  const name = linked ? f.name : selected?.name || "REF030";
+  const module = linked ? f.module : $("sel-module").value || selected?.module || "C";
+  return "/" + String(name).slice(0, 6).padEnd(6, " ") + String(module).slice(0, 1);
+}
 function renderTo() {
   const r = status?.radio || {};
   const to = (r.to_call || "").trim();
-  const show = r.state === "connected" && to && to !== "CQCQCQ";
+  const show = r.state === "connected" && !to.startsWith("/");
   $("to-callout").hidden = !show;
-  if (show) $("to-value").textContent = `"${to}"`;
+  if (show) {
+    $("to-value").textContent = `"${to || "blank"}"`;
+    $("btn-set-to").textContent = `Set TO to ${talkTo()}`;
+    $("to-example").textContent = talkTo();
+  }
 }
 $("btn-set-to").addEventListener("click", async () => {
+  const want = talkTo();
   setMsg("to-msg", "Asking the radio…");
-  await call("set_radio_to", { to: "CQCQCQ" }, "to-msg");
+  await call("set_radio_to", { to: want }, "to-msg");
   setTimeout(() => {
     const to = (status?.radio?.to_call || "").trim();
-    if (to === "CQCQCQ") setMsg("to-msg", "");
-    else setMsg("to-msg", "The radio didn't take the change over the network. Please set TO to CQCQCQ on the radio.", "bad");
+    if (to.startsWith("/")) setMsg("to-msg", "");
+    else setMsg("to-msg", `The radio didn't take the change over the network. On the radio, choose TO › Direct Input (UR) and enter ${want}.`, "bad");
   }, 2500);
 });
 

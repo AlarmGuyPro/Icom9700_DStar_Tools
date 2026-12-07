@@ -279,6 +279,19 @@ fn unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Whether a transmission with this UR is a call to the reflector: CQ,
+/// blank, a Gateway CQ ("/REF030C") or a reflector name ("REF030 C"). A
+/// plain callsign is a direct call to one station.
+fn talks_to_reflector(ur: &str) -> bool {
+    let ur = ur.trim();
+    ur.is_empty()
+        || ur == "CQCQCQ"
+        || ur.starts_with('/')
+        || ["REF", "XRF", "XLX", "DCS"]
+            .iter()
+            .any(|p| ur.starts_with(p))
+}
+
 fn trim(c: impl std::fmt::Display) -> String {
     c.to_string().trim_end().to_string()
 }
@@ -573,7 +586,7 @@ impl State {
                     self.to_write_pending = false;
                     warn!("the radio refused the TO call sign change");
                     let _ = self.events.send(ServiceEvent::Note(
-                        "the radio refused the TO change over the network; set TO to CQCQCQ on the radio".into(),
+                        "the radio refused the TO change over the network; on the radio choose TO › Direct Input (UR) and enter a Gateway CQ such as /REF030C".into(),
                     )).await;
                 }
                 Reply::Ok if self.to_write_pending => {
@@ -686,13 +699,21 @@ impl State {
                 self.status.gateway.radio_call = Some(trim(callsign));
                 self.dirty = true;
             }
+            // A Gateway CQ (TO starting with "/"): the radio asks for the
+            // route, gets it, then sends your voice, which goes to the linked
+            // reflector. In Terminal Mode this is the only way the radio
+            // sends a call to the app; a plain CQCQCQ stays local.
+            G3Event::ConfigRequest {
+                repeater_call: true,
+                ..
+            } => {}
             G3Event::ConfigRequest { requested, .. } => {
                 // The radio wants to call this station directly (its TO
                 // holds a callsign, often set by RX>CS). This app links
                 // reflectors and has no callsign routes, so the radio gives
                 // up after a few header-only packets.
                 self.note(format!(
-                    "the radio tried to call {} directly, which this app doesn't do. To talk on the reflector, set TO to CQCQCQ.",
+                    "the radio tried to call {} directly, which this app doesn't do. To talk on the reflector, set TO to a Gateway CQ such as /REF030C.",
                     trim(requested)
                 ))
                 .await;
@@ -916,9 +937,9 @@ impl State {
             return;
         };
         let ur_text = trim(ur);
-        if !(ur_text.is_empty() || ur_text == "CQCQCQ") {
+        if !talks_to_reflector(&ur_text) {
             self.note(format!(
-                "not sent to the reflector: the radio's TO is \"{ur_text}\". Set TO to CQCQCQ to talk on the reflector."
+                "not sent to the reflector: the radio's TO is \"{ur_text}\". Set TO to a Gateway CQ such as /REF030C to talk on the reflector."
             ))
             .await;
             return;
@@ -1176,6 +1197,21 @@ async fn run(
             };
             let s = st.status.clone();
             st.emit(ServiceEvent::Status(Box::new(s))).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::talks_to_reflector;
+
+    #[test]
+    fn calls_that_go_to_the_reflector() {
+        for ur in ["", "CQCQCQ", "/REF030C", "/XLX307A", "REF030 C", "XRF030 C"] {
+            assert!(talks_to_reflector(ur), "{ur:?}");
+        }
+        for ur in ["WJ3H", "N0CALL", "VO1WAR"] {
+            assert!(!talks_to_reflector(ur), "{ur:?}");
         }
     }
 }

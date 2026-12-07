@@ -110,8 +110,8 @@
         <div class="callout-icon" aria-hidden="true">i</div>
         <div class="callout-body">
           <h3 id="to-title">Your Radio's TO Is Set To <span id="to-value"></span></h3>
-          <p class="muted">That's the radio's own setting, not the app's link. The app decides which reflector you're on (see Reflector above). To talk on the reflector, TO must be <b>CQCQCQ</b>; listening works either way.</p>
-          <div class="row"><button class="primary" id="btn-set-to">Set TO to CQCQCQ</button><span class="small muted">or on the radio, choose TO › CQCQCQ.</span></div>
+          <p class="muted">To talk on the reflector, or to use the echo test, TO must be a Gateway CQ: a slash, then the reflector and module, such as <b id="to-example">/REF030C</b>. In Terminal Mode the radio keeps a plain CQCQCQ call to itself and never sends it to the app. Listening works either way.</p>
+          <div class="row"><button class="primary" id="btn-set-to">Set TO to /REF030C</button><span class="small muted">or on the radio, choose TO › Direct Input (UR) and enter it.</span></div>
           <div class="msg" id="to-msg" role="status"></div>
         </div>
       </div>
@@ -275,7 +275,7 @@
       </div>
       <div class="card">
         <h3 id="st-read-h">Read From The Radio</h3>
-        <p class="muted small">Read over the network when the app connects. The app changes none of these, except the TO call sign when you press "Set TO to CQCQCQ" on the Listen page.</p>
+        <p class="muted small">Read over the network when the app connects. The app changes none of these, except the TO call sign when you press "Set TO" on the Listen page.</p>
         <table class="plain" aria-labelledby="st-read-h"><tbody id="radio-settings"></tbody></table>
       </div>
       <section class="card about" aria-labelledby="about-h">
@@ -337,6 +337,7 @@
           <p><b>If the echo test doesn't play you back:</b></p>
           <ol>
             <li>Check the switch is on (the Listen page says so too) and talk for at least two seconds before letting go.</li>
+            <li>The radio's TO must be a Gateway CQ, starting with a slash, such as /REF030C. With TO set to CQCQCQ the radio keeps the call to itself. The Listen page offers a button to set it.</li>
             <li>After you key up, the Status page should say "Radio has checked in: yes". If not, check the Terminal/AP Call Sign on the radio (Setup step 4).</li>
             <li>Allow the app through this computer's firewall on private networks (Setup step 5). The radio sends its audio to this computer on UDP ports 12345, 12346 and 40000.</li>
           </ol>
