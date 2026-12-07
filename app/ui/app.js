@@ -469,6 +469,7 @@ function renderChips() {
   } else if (f.state === "linked") { ak = "warn"; av = "Not reaching the radio: press Connect"; }
   chip("chip-audio", ak, av);
   renderOnAir();
+  renderTo();
 
   const busy = radioOn || r.state === "connecting";
   const btn = $("btn-connect-main");
@@ -695,10 +696,17 @@ function talkTo() {
   const module = linked ? f.module : $("sel-module").value || selected?.module || "C";
   return "/" + String(name).slice(0, 6).padEnd(6, " ") + String(module).slice(0, 1);
 }
+// The app sets TO itself when it links (and for the echo test), so this
+// notice only shows if the radio hasn't taken it after a few seconds.
+let toWrongSince = 0;
 function renderTo() {
   const r = status?.radio || {};
+  const f = status?.reflector || {};
   const to = (r.to_call || "").trim();
-  const show = r.state === "connected" && !to.startsWith("/");
+  const needed = f.state === "linked" || !!status?.test?.echo;
+  const wrong = r.state === "connected" && needed && r.to_call != null && !to.startsWith("/");
+  toWrongSince = wrong ? toWrongSince || Date.now() : 0;
+  const show = wrong && Date.now() - toWrongSince > 6000;
   $("to-callout").hidden = !show;
   if (show) {
     $("to-value").textContent = `"${to || "blank"}"`;

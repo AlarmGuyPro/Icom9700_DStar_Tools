@@ -332,6 +332,8 @@ struct State {
     /// UR, R1, R2 as last read from the radio.
     radio_calls: Option<[u8; 24]>,
     to_write_pending: bool,
+    /// The TO last written automatically, so a refusal isn't retried.
+    to_asked: Option<String>,
     heard: HashMap<(String, u16), Heard>,
     dirty: bool,
 }
@@ -643,8 +645,48 @@ impl State {
                 st.civ_ready = false;
                 self.radio = None;
                 self.radio_events = None;
+                self.to_asked = None;
             }
         }
+        self.sync_radio_to().await;
+    }
+
+    /// The radio's TO for talking on the reflector: a Gateway CQ, "/" then
+    /// the reflector and module, such as "/REF030C". In Terminal Mode the
+    /// radio only sends a call to the gateway when TO is a Gateway CQ; a
+    /// plain CQCQCQ stays on the radio.
+    fn gateway_cq(&self) -> Option<String> {
+        let r = &self.status.reflector;
+        let linked = r.state == "linked" || r.state == "linking";
+        let (name, module) = match (&r.name, r.module) {
+            (Some(n), Some(m)) if linked => (n.clone(), m),
+            // Not linked but the echo test is on: any Gateway CQ will do.
+            _ if self.replay.echo => (
+                r.name.clone().unwrap_or_else(|| "REF030".into()),
+                r.module.unwrap_or('C'),
+            ),
+            _ => return None,
+        };
+        let name: String = name.chars().take(6).collect();
+        Some(format!("/{name:<6}{module}"))
+    }
+
+    /// Keeps the radio's TO set to the Gateway CQ for the linked reflector,
+    /// so talking works without touching the radio. Asked once per target:
+    /// if the radio refuses, the user is told how to set it by hand.
+    async fn sync_radio_to(&mut self) {
+        if self.to_write_pending || self.status.radio.state != "connected" {
+            return;
+        }
+        let (Some(want), Some(calls)) = (self.gateway_cq(), self.radio_calls) else {
+            return;
+        };
+        let have = String::from_utf8_lossy(&calls[..8]).to_string();
+        if have.trim_end() == want.trim_end() || self.to_asked.as_deref() == Some(want.as_str()) {
+            return;
+        }
+        self.to_asked = Some(want.clone());
+        self.set_radio_to(&want).await;
     }
 
     /// Turns a connection that is getting nowhere into a clear error. The
@@ -783,6 +825,8 @@ impl State {
                 self.status.reflector.detail = None;
                 self.status.reflector.linked_since_unix = Some(unix_ms() / 1000);
                 self.dirty = true;
+                self.to_asked = None;
+                self.sync_radio_to().await;
             }
             DExtraEvent::Refused => {
                 self.status.reflector.state = "failed".into();
@@ -1104,6 +1148,7 @@ async fn run(
         refused_stream: None,
         radio_calls: None,
         to_write_pending: false,
+        to_asked: None,
         heard: HashMap::new(),
         dirty: true,
     };
@@ -1140,6 +1185,7 @@ async fn run(
                     info!("command: echo test {}", if on { "on" } else { "off" });
                     st.replay.echo = on;
                     st.dirty = true;
+                    st.sync_radio_to().await;
                 }
                 Some(Command::Shutdown(done)) => {
                     st.unlink().await;
