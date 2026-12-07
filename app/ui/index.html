@@ -276,8 +276,10 @@
                       <option value="adif">Plain ADIF over UDP</option>
                     </select>
                   </label>
+                  <button type="button" id="btn-test-logger">Test Logger</button>
                 </div>
-                <p class="muted small">127.0.0.1 means a logger on this computer. WSJT-X format normally uses port 2237; HRD Logbook's ADIF input normally uses 2333. Each contact carries the callsign, date and time, mode DIGITALVOICE (D-STAR), name, location, grid square and distance if known, the reflector and the station's message.</p>
+                <div class="msg" id="logger-msg" role="status"></div>
+                <p class="muted small">Test Logger checks the logging program is listening, then sends it a test contact with the callsign N0CALL for you to delete. 127.0.0.1 means a logger on this computer. WSJT-X format normally uses port 2237; HRD Logbook's ADIF input normally uses 2333. Each contact carries the callsign, date and time, mode DIGITALVOICE (D-STAR), name, location, grid square and distance if known, the reflector and the station's message.</p>
               </fieldset>
               <div class="row">
                 <button type="submit" class="primary">Save</button>

@@ -923,6 +923,23 @@ async function saveQrz() {
   for (const k in where) delete where[k];
   return true;
 }
+$("btn-test-logger").addEventListener("click", async () => {
+  const b = $("btn-test-logger");
+  setMsg("logger-msg", "Testing…");
+  b.disabled = true;
+  try {
+    const r = await invoke("test_logger", {
+      host: form.logger_host.value.trim() || "127.0.0.1",
+      port: parseInt(form.logger_port.value || "0", 10) || 0,
+      format: form.logger_format.value,
+    });
+    setMsg("logger-msg", r, "ok");
+  } catch (e) {
+    setMsg("logger-msg", String(e), "bad");
+  } finally {
+    b.disabled = false;
+  }
+});
 $("btn-test-qrz").addEventListener("click", async () => {
   setMsg("qrz-msg", "");
   try {

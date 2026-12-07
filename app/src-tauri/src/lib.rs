@@ -361,6 +361,24 @@ async fn my_position(state: State<'_, AppState>) -> Res<Option<MyPosition>> {
         .map_err(|e| e.to_string())
 }
 
+/// Sends a test contact to the logger settings on the form (saved or not).
+#[tauri::command]
+async fn test_logger(
+    state: State<'_, AppState>,
+    host: String,
+    port: u16,
+    format: String,
+) -> Res<String> {
+    let my_call = state.settings.lock().unwrap().callsign.clone();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    tokio::task::spawn_blocking(move || logger::test(&host, port, &format, &my_call, now))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn log_contact(state: State<'_, AppState>, contact: logger::Contact) -> Res<String> {
     let s = state.settings.lock().unwrap().clone();
@@ -731,6 +749,7 @@ pub fn run() {
             log_contact,
             lookup_call,
             save_qrz_login,
+            test_logger,
             test_qrz,
             my_position,
         ])

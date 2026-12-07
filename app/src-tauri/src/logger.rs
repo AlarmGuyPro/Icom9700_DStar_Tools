@@ -186,15 +186,7 @@ pub fn wsjtx_logged_adif(record: &str) -> Vec<u8> {
     m
 }
 
-/// Sends the contact; returns the address it went to.
-pub fn send(
-    c: &Contact,
-    my_call: &str,
-    host: &str,
-    port: u16,
-    format: &str,
-    my_pos: Option<Position>,
-) -> Result<String, String> {
+fn logger_addr(host: &str, port: u16) -> Result<SocketAddrV4, String> {
     let ip: Ipv4Addr = if host.trim().eq_ignore_ascii_case("localhost") {
         Ipv4Addr::LOCALHOST
     } else {
@@ -205,16 +197,123 @@ pub fn send(
     if port == 0 {
         return Err("choose the logger's UDP port".into());
     }
-    let record = adif_record(c, my_call, my_pos)?;
-    let packet = if format == "adif" {
+    Ok(SocketAddrV4::new(ip, port))
+}
+
+fn packet(record: String, format: &str) -> Vec<u8> {
+    if format == "adif" {
         record.into_bytes()
     } else {
         wsjtx_logged_adif(&record)
-    };
-    let to = SocketAddrV4::new(ip, port);
+    }
+}
+
+/// Sends the contact; returns the address it went to.
+pub fn send(
+    c: &Contact,
+    my_call: &str,
+    host: &str,
+    port: u16,
+    format: &str,
+    my_pos: Option<Position>,
+) -> Result<String, String> {
+    let to = logger_addr(host, port)?;
+    let record = adif_record(c, my_call, my_pos)?;
     let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-    sock.send_to(&packet, to).map_err(|e| e.to_string())?;
+    sock.send_to(&packet(record, format), to)
+        .map_err(|e| e.to_string())?;
     Ok(to.to_string())
+}
+
+/// The callsign a test contact is logged under.
+pub const TEST_CALL: &str = "N0CALL";
+
+/// Checks something is listening at the logger's address, then sends it a
+/// test contact for N0CALL. UDP has no replies, but when nothing listens
+/// on the port the computer at that address answers "port unreachable",
+/// which shows up here as a refused connection.
+pub fn test(
+    host: &str,
+    port: u16,
+    format: &str,
+    my_call: &str,
+    now_ms: i64,
+) -> Result<String, String> {
+    let to = logger_addr(host, port)?;
+    let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    sock.connect(to)
+        .map_err(|e| format!("can't reach {to}: {e}"))?;
+    let c = Contact {
+        call: TEST_CALL.into(),
+        start_ms: now_ms,
+        end_ms: now_ms,
+        reflector: None,
+        country: None,
+        state: None,
+        city: None,
+        text: Some("Test from IC9700-DSTAR, delete me".into()),
+        name: None,
+        grid: None,
+        lat: None,
+        lon: None,
+    };
+    let my = if my_call.trim().is_empty() {
+        TEST_CALL
+    } else {
+        my_call
+    };
+    let record = adif_record(&c, my, None)?;
+    let refused = |e: &std::io::Error| {
+        matches!(
+            e.kind(),
+            std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::ConnectionReset
+        )
+    };
+    let nobody = || {
+        format!(
+            "Nothing is listening on {to}. Check the logging program is running and its UDP input is turned on and set to port {port}."
+        )
+    };
+    // A first, empty-handed datagram finds out whether the port is open
+    // before anything is logged.
+    let probe = if format == "adif" {
+        b"<adif_ver:5>3.1.0 <programid:12>IC9700-DSTAR <EOH>".to_vec()
+    } else {
+        wsjtx_heartbeat()
+    };
+    match sock.send(&probe) {
+        Err(e) if refused(&e) => return Err(nobody()),
+        Err(e) => return Err(format!("couldn't send to {to}: {e}")),
+        Ok(_) => {}
+    }
+    let _ = sock.set_read_timeout(Some(std::time::Duration::from_millis(600)));
+    let mut buf = [0u8; 1500];
+    if let Err(e) = sock.recv(&mut buf) {
+        if refused(&e) {
+            return Err(nobody());
+        }
+    }
+    match sock.send(&packet(record, format)) {
+        Err(e) if refused(&e) => Err(nobody()),
+        Err(e) => Err(format!("couldn't send to {to}: {e}")),
+        Ok(_) => Ok(format!(
+            "Sent a test contact with {TEST_CALL} to {to}. It should now be in your log; delete it there afterwards. If it isn't, check the logger's UDP settings and the format chosen here."
+        )),
+    }
+}
+
+/// The WSJT-X Heartbeat message (type 0), which announces a program to
+/// whatever listens without logging anything.
+fn wsjtx_heartbeat() -> Vec<u8> {
+    let mut m = Vec::new();
+    m.extend_from_slice(&0xADBC_CBDAu32.to_be_bytes());
+    m.extend_from_slice(&2u32.to_be_bytes());
+    m.extend_from_slice(&0u32.to_be_bytes());
+    qbytes(&mut m, "IC9700-DSTAR");
+    m.extend_from_slice(&3u32.to_be_bytes());
+    qbytes(&mut m, env!("CARGO_PKG_VERSION"));
+    qbytes(&mut m, "");
+    m
 }
 
 #[cfg(test)]
@@ -320,5 +419,35 @@ mod tests {
         assert!(std::str::from_utf8(&buf[..n])
             .unwrap()
             .starts_with("<CALL:5>W9EBB"));
+    }
+
+    #[test]
+    fn test_button_finds_a_listening_logger() {
+        let listener = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let msg = test("127.0.0.1", port, "wsjtx", "N0CALL", 1_796_656_883_000).unwrap();
+        assert!(msg.contains("Sent a test contact"));
+        listener
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let mut buf = [0u8; 2048];
+        // The heartbeat first, then the contact.
+        let (n, _) = listener.recv_from(&mut buf).unwrap();
+        assert_eq!(&buf[8..12], &[0, 0, 0, 0], "heartbeat type {:?}", &buf[..n]);
+        let (n, _) = listener.recv_from(&mut buf).unwrap();
+        assert_eq!(&buf[8..12], &[0, 0, 0, 12]);
+        assert!(String::from_utf8_lossy(&buf[..n]).contains("<CALL:6>N0CALL"));
+    }
+
+    #[test]
+    fn test_button_says_when_nothing_listens() {
+        // Take a free port, then close it so nothing listens there.
+        let port = UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let r = test("127.0.0.1", port, "adif", "N0CALL", 0);
+        assert!(r.unwrap_err().contains("Nothing is listening"));
     }
 }
