@@ -101,9 +101,13 @@ pub fn init(dir: &Path) {
     let _ = std::fs::create_dir_all(dir);
     prune(dir, &["packets"]);
     let file = tracing_appender::rolling::daily(dir, "ic9700-dstar.log");
+    // ureq's own messages can include request addresses, and the QRZ
+    // sign-in carries the password in its address, so they stay out of
+    // the log whatever RUST_LOG says.
     let filter = || {
         EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| EnvFilter::new("info,dstar_engine=debug"))
+            .add_directive("ureq=off".parse().expect("valid directive"))
     };
     let _ = tracing_subscriber::registry()
         .with(
@@ -117,7 +121,7 @@ pub fn init(dir: &Path) {
                 .with_ansi(false)
                 .with_target(false)
                 .with_writer(Recent)
-                .with_filter(EnvFilter::new("info")),
+                .with_filter(EnvFilter::new("info,ureq=off")),
         )
         .try_init();
 }

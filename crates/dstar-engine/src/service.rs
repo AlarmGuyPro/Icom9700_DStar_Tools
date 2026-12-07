@@ -237,6 +237,9 @@ pub struct Heard {
     pub rpt1: String,
     pub rpt2: String,
     pub text: Option<String>,
+    /// Where the station is, from the GPS data in its transmission.
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
     pub started_unix_ms: u64,
     pub ended_unix_ms: Option<u64>,
     pub duration_ms: u64,
@@ -884,6 +887,9 @@ impl State {
             StreamEvent::Text { stream_id, text } => {
                 info!("{source} stream {stream_id:04X} message \"{text}\"")
             }
+            StreamEvent::Position { stream_id, .. } => {
+                info!("{source} stream {stream_id:04X} sent a GPS position")
+            }
             StreamEvent::End {
                 stream_id,
                 summary,
@@ -913,6 +919,8 @@ impl State {
                     rpt1: trim(h.rpt1),
                     rpt2: trim(h.rpt2),
                     text: None,
+                    lat: None,
+                    lon: None,
                     started_unix_ms: unix_ms(),
                     ended_unix_ms: None,
                     duration_ms: 0,
@@ -929,6 +937,17 @@ impl State {
                     return;
                 };
                 e.text = Some(text);
+                e.clone()
+            }
+            StreamEvent::Position {
+                stream_id,
+                position,
+            } => {
+                let Some(e) = self.heard.get_mut(&(source.into(), stream_id)) else {
+                    return;
+                };
+                e.lat = Some(position.lat);
+                e.lon = Some(position.lon);
                 e.clone()
             }
             StreamEvent::End {

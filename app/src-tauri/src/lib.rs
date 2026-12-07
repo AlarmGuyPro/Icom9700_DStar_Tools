@@ -86,6 +86,9 @@ struct SettingsView {
     /// Sent apart from the settings, which never serialise it.
     radio_user: String,
     password_saved: bool,
+    /// The saved QRZ.com user name (the password is never sent back).
+    qrz_user: String,
+    qrz_password_saved: bool,
     pc_ip: Option<String>,
     subnet_warning: Option<String>,
 }
@@ -101,7 +104,10 @@ fn get_settings(state: State<'_, AppState>) -> SettingsView {
         .map(|ip| ip.to_string());
     let password_saved = s.remember_password && settings::load_password().is_some();
     let subnet_warning = diag::subnet_warning(&s.radio_ip);
+    let qrz = settings::load_qrz_login();
     SettingsView {
+        qrz_user: qrz.as_ref().map(|q| q.0.clone()).unwrap_or_default(),
+        qrz_password_saved: qrz.is_some_and(|q| !q.1.is_empty()),
         radio_user: s.radio_user.clone(),
         settings: s,
         password_saved,
@@ -143,6 +149,12 @@ fn save_settings(
                     .into(),
             );
         }
+    }
+    if !s.my_location.is_empty() && dstar_engine::geo::parse_location(&s.my_location).is_none() {
+        return Err(format!(
+            "\"{}\" isn't a location: enter a grid square such as FM18lv, or latitude, longitude such as 38.9, -77.04",
+            s.my_location
+        ));
     }
     if s.logger_enabled
         && s.logger_host != "localhost"
@@ -272,19 +284,100 @@ async fn lookup_call(
         .map_err(|e| e.to_string())
 }
 
+/// Saves (or with a blank user name, removes) the QRZ.com login. A blank
+/// password keeps the saved one.
+#[tauri::command]
+fn save_qrz_login(state: State<'_, AppState>, user: String, password: String) -> Res<()> {
+    let user = user.trim().to_ascii_uppercase();
+    if user.len() > 32
+        || !user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-' || c == '@')
+    {
+        return Err("enter your QRZ user name (normally your callsign)".into());
+    }
+    if password.len() > 128 || password.chars().any(|c| c.is_control()) {
+        return Err("that QRZ password can't be right".into());
+    }
+    settings::store_qrz_login(&user, &password)?;
+    let (u, p) = settings::load_qrz_login().unwrap_or_default();
+    state.lookup.set_qrz_login(&u, &p);
+    Ok(())
+}
+
+/// Signs in to QRZ.com with the saved login and says what it gives.
+#[tauri::command]
+async fn test_qrz(state: State<'_, AppState>) -> Res<String> {
+    let lookup = state.lookup.clone();
+    tokio::task::spawn_blocking(move || lookup.qrz_test())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize, Clone, Copy)]
+struct MyPosition {
+    lat: f64,
+    lon: f64,
+    /// "setup" (typed on the Setup page) or "lookup" (your callsign's record).
+    from_lookup: bool,
+}
+
+/// Where you are: the location on the Setup page, else your callsign's
+/// QRZ or HamDB record (when online lookups are on).
+fn my_position_blocking(s: &Settings, lookup: &dstar_engine::lookup::Lookup) -> Option<MyPosition> {
+    if let Some(p) = dstar_engine::geo::parse_location(&s.my_location) {
+        return Some(MyPosition {
+            lat: p.lat,
+            lon: p.lon,
+            from_lookup: false,
+        });
+    }
+    if s.callsign.is_empty() || !s.lookup_online {
+        return None;
+    }
+    let i = lookup.lookup(&s.callsign, true);
+    let p = match (i.lat, i.lon) {
+        (Some(a), Some(o)) => dstar_engine::geo::Position::new(a, o),
+        _ => None,
+    }
+    .or_else(|| {
+        i.grid
+            .as_deref()
+            .and_then(dstar_engine::geo::grid_to_position)
+    })?;
+    Some(MyPosition {
+        lat: p.lat,
+        lon: p.lon,
+        from_lookup: true,
+    })
+}
+
+#[tauri::command]
+async fn my_position(state: State<'_, AppState>) -> Res<Option<MyPosition>> {
+    let s = state.settings.lock().unwrap().clone();
+    let lookup = state.lookup.clone();
+    tokio::task::spawn_blocking(move || my_position_blocking(&s, &lookup))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn log_contact(state: State<'_, AppState>, contact: logger::Contact) -> Res<String> {
     let s = state.settings.lock().unwrap().clone();
     if !s.logger_enabled {
         return Err("turn on sending to a logger on the Setup page first".into());
     }
+    let lookup = state.lookup.clone();
     tokio::task::spawn_blocking(move || {
+        let me = my_position_blocking(&s, &lookup)
+            .and_then(|p| dstar_engine::geo::Position::new(p.lat, p.lon));
         logger::send(
             &contact,
             &s.callsign,
             &s.logger_host,
             s.logger_port,
             &s.logger_format,
+            me,
         )
     })
     .await
@@ -561,7 +654,13 @@ pub fn run() {
                 cache_dir: cache_dir.clone(),
                 log_dir: log_dir.clone(),
                 capture,
-                lookup: Arc::new(dstar_engine::lookup::Lookup::new()),
+                lookup: {
+                    let l = dstar_engine::lookup::Lookup::new();
+                    if let Some((u, p)) = settings::load_qrz_login() {
+                        l.set_qrz_login(&u, &p);
+                    }
+                    Arc::new(l)
+                },
             });
 
             // Keep the log folder trimmed while the app runs for days.
@@ -631,6 +730,9 @@ pub fn run() {
             set_radio_to,
             log_contact,
             lookup_call,
+            save_qrz_login,
+            test_qrz,
+            my_position,
         ])
         .build(tauri::generate_context!());
     let app = match app {

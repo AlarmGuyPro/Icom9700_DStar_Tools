@@ -254,7 +254,7 @@ function renderNow() {
   c.setAttribute("aria-label", `${cur.callsign || "unknown"}: look up on QRZ`);
   $("now-suffix").textContent = cur.suffix ? "/" + cur.suffix : "";
   $("now-text").textContent = cur.text ? `“${cur.text}”` : "";
-  showWhere(cur.callsign);
+  showWhere(cur.callsign, cur);
   const via = cur.rpt1 && cur.rpt1 !== cur.callsign ? "via " + cur.rpt1 : "";
   const len = cur.active ? fmtLen(Date.now() - cur.started_unix_ms) : fmtLen(cur.duration_ms);
   $("now-meta").textContent = [via, len, "click the callsign to look it up on QRZ"].filter(Boolean).join(" · ");
@@ -269,14 +269,90 @@ function fetchWhere(c) {
   where[c] = "pending";
   invoke("lookup_call", { callsign: c }).then((info) => {
     where[c] = info;
-    if ($("now-call").dataset.qrz === c) $("now-where").textContent = whereText(info);
     renderHeard();
   }).catch(() => { delete where[c]; });
 }
-function showWhere(call) {
+function showWhere(call, h) {
   const c = String(call || "").trim();
-  $("now-where").textContent = whereFor(c);
+  const w = where[c] && where[c] !== "pending" ? where[c] : {};
+  const d = h ? distText(h, false) : "";
+  $("now-where").textContent = [w.name, whereFor(c), d].filter(Boolean).join(" · ");
   fetchWhere(c);
+}
+// ---------- distance ----------
+let myPos = null;
+function loadMyPosition() {
+  return invoke("my_position").then((p) => {
+    myPos = p || null;
+    const note = $("my-pos-note");
+    if (note) {
+      note.textContent = !p ? "Distances are off until a location is known."
+        : p.from_lookup ? `Using ${p.lat.toFixed(2)}, ${p.lon.toFixed(2)} from your callsign's record.`
+        : "";
+    }
+    renderHeard();
+  }).catch(() => {});
+}
+// The centre of a Maidenhead grid square.
+function gridPos(g) {
+  const m = /^([A-R]{2})(\d{2})([A-X]{2})?(\d{2})?$/i.exec(String(g || "").trim());
+  if (!m) return null;
+  const u = m[1].toUpperCase();
+  let lon = (u.charCodeAt(0) - 65) * 20 - 180 + Number(m[2][0]) * 2;
+  let lat = (u.charCodeAt(1) - 65) * 10 - 90 + Number(m[2][1]);
+  let w = 2, h = 1;
+  if (m[3]) {
+    const v = m[3].toUpperCase();
+    w /= 24; h /= 24;
+    lon += (v.charCodeAt(0) - 65) * w; lat += (v.charCodeAt(1) - 65) * h;
+  }
+  if (m[3] && m[4]) {
+    w /= 10; h /= 10;
+    lon += Number(m[4][0]) * w; lat += Number(m[4][1]) * h;
+  }
+  return { lat: lat + h / 2, lon: lon + w / 2 };
+}
+// Where a heard station is: its own GPS first, then its callsign record.
+function stationPos(h) {
+  if (h && h.lat != null && h.lon != null) return { lat: h.lat, lon: h.lon, gps: true };
+  const w = where[String(h?.callsign || "").trim()];
+  if (!w || w === "pending") return null;
+  if (w.lat != null && w.lon != null) return { lat: w.lat, lon: w.lon };
+  const g = gridPos(w.grid);
+  return g;
+}
+function distKm(a, b) {
+  const r = Math.PI / 180;
+  const h = Math.sin((b.lat - a.lat) * r / 2) ** 2 +
+    Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lon - a.lon) * r / 2) ** 2;
+  return 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function bearing(a, b) {
+  const r = Math.PI / 180;
+  const y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+function distParts(h) {
+  const p = stationPos(h);
+  if (!p || !myPos || h?.source === "radio") return null;
+  const km = distKm(myPos, p);
+  const mi = settings?.distance_units !== "km";
+  const n = mi ? km / 1.609344 : km;
+  const deg = bearing(myPos, p);
+  return { n: Math.round(n), unit: mi ? "mi" : "km", deg: Math.round(deg) % 360, dir: COMPASS[Math.round(deg / 45) % 8], gps: !!p.gps };
+}
+// "412 mi NE" for the table, "412 mi NE (45°, from GPS)" for the box.
+function distText(h, short) {
+  const d = distParts(h);
+  if (!d) return "";
+  const base = `${d.n.toLocaleString("en-US")} ${d.unit} ${d.dir}`;
+  return short ? base : `${base} (${d.deg}°${d.gps ? ", from its GPS" : ""})`;
+}
+function distTitle(h) {
+  const d = distParts(h);
+  return d ? `Bearing ${d.deg}°${d.gps ? ", position from the station's GPS" : ""}` : "";
 }
 // For the table: the state or province if known, else the country.
 function whereShort(call) {
@@ -317,6 +393,8 @@ $("heard-body").addEventListener("click", async (e) => {
       reflector: f.name ? `${f.name} ${f.module}` : null,
       country: w.country || null, state: w.state || null, city: w.city || null,
       text: h.text || null,
+      name: w.name || null, grid: w.grid || null,
+      lat: stationPos(h)?.lat ?? null, lon: stationPos(h)?.lon ?? null,
     } });
     logged.add(b.dataset.log);
     announce(`${call} sent to the logger at ${to}.`);
@@ -335,11 +413,12 @@ function renderHeard() {
       <td>${esc(fmtTime(h.started_unix_ms))}</td>
       <td>${callLink(h.callsign)}${h.source === "radio" ? ' <span class="muted small">(you)</span>' : ""}</td>
       <td class="clip" title="${esc(whereFor(h.callsign))}">${esc(whereShort(h.callsign))}</td>
+      <td class="dist" title="${esc(distTitle(h))}">${esc(distText(h, true))}</td>
       <td class="clip" title="${esc(h.text || "")}">${esc(h.text || "")}</td>
       <td>${h.active ? "talking" : esc(fmtLen(h.duration_ms))}</td>
       <td>${h.active ? "" : lossBadge(h.loss_percent)}</td>
       <td class="log-col">${logButton(h)}</td></tr>`);
-  $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="7" class="muted">Nothing yet.</td></tr>';
+  $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="8" class="muted">Nothing yet.</td></tr>';
   heard.slice(0, 40).forEach((h) => fetchWhere(String(h.callsign || "").trim()));
   $("health-body").innerHTML = heard
     .filter((h) => !h.active)
@@ -809,6 +888,8 @@ function fillForm() {
   form.logger_host.value = s.logger_host ?? "127.0.0.1";
   form.logger_port.value = s.logger_port ?? 2237;
   form.logger_format.value = s.logger_format ?? "wsjtx";
+  form.my_location.value = s.my_location ?? "";
+  form.distance_units.value = s.distance_units === "km" ? "km" : "mi";
 }
 function readForm() {
   return {
@@ -827,14 +908,42 @@ function readForm() {
     logger_host: form.logger_host.value.trim() || "127.0.0.1",
     logger_port: parseInt(form.logger_port.value || "2237", 10),
     logger_format: form.logger_format.value,
+    my_location: form.my_location.value.trim(),
+    distance_units: form.distance_units.value,
   };
 }
+let qrzUser = "";
+// Saves the QRZ login when it was changed on the form.
+async function saveQrz() {
+  const user = form.qrz_user.value.trim().toUpperCase();
+  const pw = form.qrz_password.value;
+  if (user === qrzUser && !pw) return false;
+  await call("save_qrz_login", { user, password: pw }, "qrz-msg");
+  form.qrz_password.value = "";
+  for (const k in where) delete where[k];
+  return true;
+}
+$("btn-test-qrz").addEventListener("click", async () => {
+  setMsg("qrz-msg", "");
+  try {
+    await saveQrz();
+    await loadSettings();
+    setMsg("qrz-msg", "Signing in to QRZ…");
+    const r = await invoke("test_qrz");
+    setMsg("qrz-msg", r, /no XML Data/.test(r) ? "warn" : "ok");
+    loadMyPosition();
+  } catch (e) {
+    setMsg("qrz-msg", String(e), "bad");
+  }
+});
 async function saveForm() {
   const s = readForm();
   const warning = await call("save_settings", { settings: s, password: form.password.value || null }, "settings-msg");
   setMsg("subnet-msg", warning || "", "warn");
   form.password.value = "";
+  await saveQrz();
   await loadSettings();
+  loadMyPosition();
 }
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -887,6 +996,9 @@ async function loadSettings() {
   settings.radio_user = v.radio_user;
   pcIp = v.pc_ip;
   passwordSaved = v.password_saved;
+  qrzUser = v.qrz_user || "";
+  form.qrz_user.value = qrzUser;
+  form.qrz_password.placeholder = v.qrz_password_saved ? "saved (leave blank to keep it)" : "QRZ password";
   setMsg("subnet-msg", v.subnet_warning || "", "warn");
   form.password.placeholder = v.password_saved ? "saved (leave blank to keep it)" : "the radio's network password";
   fillForm();
@@ -1060,6 +1172,7 @@ let appVersion = "";
 (async () => {
   fillModules("C");
   await loadSettings();
+  loadMyPosition();
   await loadDirectory();
   const snap = await invoke("get_snapshot");
   appVersion = snap.app_version;

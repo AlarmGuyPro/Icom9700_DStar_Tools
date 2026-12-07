@@ -25,6 +25,13 @@ reflectors over the internet using the DPlus and DExtra protocols.
 * **Who is talking:** callsign, location (from the callsign, optionally
   looked up on RadioID.net and HamDB), the D-STAR text message, and a
   recently heard list with signal-quality figures.
+* **Distance and bearing:** how far away each station is, in miles or
+  kilometers, from the GPS position in its transmission when it sends one,
+  otherwise from its callsign record.
+* **QRZ.com lookups (optional):** sign in with your own QRZ account (an XML
+  Data subscription gives the full record) to see each station's name and
+  exact location. The login is kept in the system credential store and only
+  sent to QRZ.
 * **Guided radio setup:** the exact IC-9700 menu paths and values for
   Terminal Mode, each step turning green once the app can see it is right.
 * **Smooth audio:** a playout buffer that rides out network jitter, holds a
@@ -40,7 +47,8 @@ reflectors over the internet using the DPlus and DExtra protocols.
   actually reaching it and which reflector it's going to.
 * **Logging:** a Log button on Recently Heard sends the contact to your
   logging program over UDP, as a WSJT-X "Logged ADIF" message (Log4OM,
-  JTAlert, GridTracker, HRD via JTAlert) or a plain ADIF record.
+  JTAlert, GridTracker, HRD via JTAlert) or a plain ADIF record, with the
+  name, grid square and distance when they are known.
 * **Accessible:** light and dark modes, color themes including Night Red
   and High Contrast, panels you can fold away, adjustable text size,
   keyboard navigation and screen reader announcements.

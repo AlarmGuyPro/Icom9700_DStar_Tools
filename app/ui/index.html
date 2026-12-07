@@ -169,10 +169,10 @@
           <section class="card" aria-labelledby="heard-h">
             <h3 id="heard-h">Recently Heard</h3>
             <div class="table-scroll" tabindex="0" role="region" aria-label="Recently heard table">
-              <table class="heard">
+              <table class="heard" id="heard-table">
                 <caption class="sr-only">Recently heard transmissions, newest first</caption>
-                <thead><tr><th>Time</th><th>Callsign</th><th>Where</th><th>Message</th><th>Length</th><th>Loss</th><th class="log-col"><span class="sr-only">Log</span></th></tr></thead>
-                <tbody id="heard-body"><tr><td colspan="7" class="muted">Nothing yet.</td></tr></tbody>
+                <thead><tr><th>Time</th><th>Callsign</th><th>Where</th><th>Distance</th><th>Message</th><th>Length</th><th>Loss</th><th class="log-col"><span class="sr-only">Log</span></th></tr></thead>
+                <tbody id="heard-body"><tr><td colspan="8" class="muted">Nothing yet.</td></tr></tbody>
               </table>
             </div>
             <div class="msg" id="heard-msg" role="status"></div>
@@ -242,6 +242,29 @@
                 <label>Download new reflector lists every <input name="list_refresh_days" type="number" min="0" max="90" class="narrow"> days (0 = only by hand)</label>
               </details>
               <fieldset class="logger">
+                <legend>Distance</legend>
+                <div class="logger-row">
+                  <label>Your location <input name="my_location" placeholder="grid square, e.g. FM18lv" class="medium"></label>
+                  <label>Show in
+                    <select name="distance_units">
+                      <option value="mi">miles</option>
+                      <option value="km">kilometers</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="muted small">A grid square (FM18lv) or latitude, longitude (38.9, -77.04). Leave it blank to use your callsign's location from QRZ or HamDB. The other station's place comes from the GPS data in its transmission when it sends some, otherwise from its QRZ or HamDB record. <span id="my-pos-note"></span></p>
+              </fieldset>
+              <fieldset class="logger">
+                <legend>QRZ.com Lookups</legend>
+                <div class="logger-row">
+                  <label>QRZ user name <input name="qrz_user" placeholder="your call" class="medium" autocomplete="off"></label>
+                  <label>QRZ password <input name="qrz_password" type="password" placeholder="QRZ password" class="medium" autocomplete="off"></label>
+                  <button type="button" id="btn-test-qrz">Test QRZ Login</button>
+                </div>
+                <div class="msg" id="qrz-msg" role="status"></div>
+                <p class="muted small">Optional. With a QRZ XML Data subscription the app shows each station's name and exact location, and uses it for distance. Use your QRZ.com sign-in, not the logbook API key. It is kept in this computer's keychain and only sent to QRZ. Needs "Look up where stations are" under More Options. Clear the user name and save to remove it.</p>
+              </fieldset>
+              <fieldset class="logger">
                 <legend>Logging Program</legend>
                 <label class="check"><input type="checkbox" name="logger_enabled"> Show a Log button on Recently Heard, to send that contact to my logging program over UDP</label>
                 <div class="logger-row">
@@ -254,7 +277,7 @@
                     </select>
                   </label>
                 </div>
-                <p class="muted small">127.0.0.1 means a logger on this computer. WSJT-X format normally uses port 2237; HRD Logbook's ADIF input normally uses 2333. Each contact carries the callsign, date and time, mode DIGITALVOICE (D-STAR), location if known, the reflector and the station's message.</p>
+                <p class="muted small">127.0.0.1 means a logger on this computer. WSJT-X format normally uses port 2237; HRD Logbook's ADIF input normally uses 2333. Each contact carries the callsign, date and time, mode DIGITALVOICE (D-STAR), name, location, grid square and distance if known, the reflector and the station's message.</p>
               </fieldset>
               <div class="row">
                 <button type="submit" class="primary">Save</button>
