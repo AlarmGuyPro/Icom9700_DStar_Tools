@@ -77,8 +77,8 @@ function applyTheme(t) {
   document.querySelectorAll("[data-theme-set]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.themeSet === (t || "system"))));
 }
 darkQuery.addEventListener("change", () => applyTheme(store.get("theme")));
-// Colour themes: each has a light and a dark version, picked by the theme buttons.
-const PALETTES = ["blue", "teal", "green", "purple", "amber", "slate", "contrast"];
+// Color themes: each has a light and a dark version, picked by the theme buttons.
+const PALETTES = ["blue", "slate", "green", "amber", "night", "contrast"];
 function applyPalette(p) {
   if (!PALETTES.includes(p)) p = "blue";
   if (p === "blue") delete document.documentElement.dataset.palette;
@@ -94,6 +94,39 @@ document.querySelectorAll("[data-theme-set]").forEach((b) => b.addEventListener(
   store.set("theme", t);
   applyTheme(t);
 }));
+
+// ---------- collapsible panels ----------
+// Every panel with a title bar gets a button to fold it away. Which panels
+// are folded is remembered on this computer.
+let folded = {};
+try { folded = JSON.parse(store.get("collapsed") || "{}") || {}; } catch { folded = {}; }
+document.querySelectorAll(".card").forEach((card) => {
+  const head = card.firstElementChild;
+  if (!head || !(head.tagName === "H3" || head.classList.contains("all-head"))) return;
+  const h3 = head.tagName === "H3" ? head : head.querySelector("h3");
+  const key = h3?.id || h3?.textContent.trim();
+  if (!key) return;
+  const title = h3.textContent.trim().replace(/\s+\(\d+\)$/, "");
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "collapse-btn";
+  btn.innerHTML = '<svg class="chev" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const set = (on) => {
+    card.classList.toggle("collapsed", on);
+    btn.setAttribute("aria-expanded", String(!on));
+    btn.setAttribute("aria-label", (on ? "Show " : "Hide ") + title);
+    btn.title = on ? "Show this section" : "Hide this section";
+  };
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    const on = !card.classList.contains("collapsed");
+    set(on);
+    if (on) folded[key] = 1; else delete folded[key];
+    store.set("collapsed", JSON.stringify(folded));
+  });
+  head.appendChild(btn);
+  set(!!folded[key]);
+});
 
 // ---------- size: fits the window, plus Ctrl +/-/0 ----------
 // The layout is designed at DESIGN_WIDTH; narrower windows scale it down
@@ -207,12 +240,14 @@ function renderNow() {
     $("now-text").textContent = "";
     $("now-meta").textContent = "";
     $("now-where").textContent = "";
+    if (status?.radio?.transmitting) $("now-label").textContent = "Your radio is transmitting";
     return;
   }
   card.classList.toggle("talking", !!cur.active);
   $("now-label").textContent = cur.active
     ? (cur.source === "radio" ? "You are transmitting" : "Talking now")
     : "Last heard " + fmtAgo(cur.ended_unix_ms || cur.started_unix_ms);
+  if (status?.radio?.transmitting && !(cur.active && cur.source === "radio")) $("now-label").textContent = "Your radio is transmitting";
   const c = $("now-call");
   c.textContent = cur.callsign || "unknown";
   c.dataset.qrz = cur.callsign || "";
@@ -256,6 +291,42 @@ function lossBadge(p) {
   const k = p < 2 ? "ok" : p < 6 ? "warn" : "bad";
   return `<span class="loss ${k}">${p.toFixed(1)}%</span>`;
 }
+// ---------- Log button: send a contact to a logging program ----------
+const logged = new Set();
+const logKey = (h) => `${String(h.callsign || "").trim()}@${h.started_unix_ms}`;
+function logButton(h) {
+  if (!settings?.logger_enabled || h.active || h.source !== "reflector") return "";
+  const k = logKey(h);
+  const done = logged.has(k);
+  return `<button type="button" class="small-btn log-btn${done ? " done" : ""}" data-log="${esc(k)}" aria-label="${done ? "Logged" : "Log"} ${esc(String(h.callsign || "").trim())}">${done ? "Logged" : "Log"}</button>`;
+}
+$("heard-body").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-log]");
+  if (!b) return;
+  const h = heard.find((x) => logKey(x) === b.dataset.log);
+  if (!h) return;
+  const call = String(h.callsign || "").trim();
+  const w = where[call] && where[call] !== "pending" ? where[call] : {};
+  const f = status?.reflector || {};
+  b.disabled = true;
+  try {
+    const to = await invoke("log_contact", { contact: {
+      call,
+      start_ms: h.started_unix_ms,
+      end_ms: h.ended_unix_ms || h.started_unix_ms + (h.duration_ms || 0),
+      reflector: f.name ? `${f.name} ${f.module}` : null,
+      country: w.country || null, state: w.state || null, city: w.city || null,
+      text: h.text || null,
+    } });
+    logged.add(b.dataset.log);
+    announce(`${call} sent to the logger at ${to}.`);
+    renderHeard();
+  } catch (err) {
+    b.disabled = false;
+    setMsg("heard-msg", `Couldn't log ${call}: ${err}`, "bad");
+  }
+});
+
 function renderHeard() {
   const rows = heard
     .filter((h) => h.source === "reflector" || h.source === "radio")
@@ -266,8 +337,9 @@ function renderHeard() {
       <td class="clip" title="${esc(whereFor(h.callsign))}">${esc(whereShort(h.callsign))}</td>
       <td class="clip" title="${esc(h.text || "")}">${esc(h.text || "")}</td>
       <td>${h.active ? "talking" : esc(fmtLen(h.duration_ms))}</td>
-      <td>${h.active ? "" : lossBadge(h.loss_percent)}</td></tr>`);
-  $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="6" class="muted">Nothing yet.</td></tr>';
+      <td>${h.active ? "" : lossBadge(h.loss_percent)}</td>
+      <td class="log-col">${logButton(h)}</td></tr>`);
+  $("heard-body").innerHTML = rows.join("") || '<tr><td colspan="7" class="muted">Nothing yet.</td></tr>';
   heard.slice(0, 40).forEach((h) => fetchWhere(String(h.callsign || "").trim()));
   $("health-body").innerHTML = heard
     .filter((h) => !h.active)
@@ -294,9 +366,9 @@ const statusHelp = {
       const d = r.detail || "";
       if (/login|password|user/i.test(d)) return "The radio refused the login. On the Setup page, check the network user name and password match MENU › SET › Network › Network User1 on the radio, then connect again.";
       if (/in use/i.test(d)) return "Another program is using the radio over the network (RS-BA1, wfview or a second copy of this app). Close it, wait 30 seconds, then connect again.";
-      return "The radio didn't answer. Check the radio is on, its LAN cable is plugged in, MENU › SET › Network › Network Control is ON, and the IP address on the Setup page matches the radio (Setup step 1). Then press Connect on the Listen page.";
+      return "The radio didn't answer. Check the radio is on, its LAN cable is plugged in, MENU › SET › Network › Network Control is ON, and the IP address on the Setup page matches the radio (Setup step 1). Then press Connect on the Operate page.";
     }
-    if (r.state !== "connected" && r.state !== "connecting") return "Press Connect on the Listen page.";
+    if (r.state !== "connected" && r.state !== "connecting") return "Press Connect on the Operate page.";
     return null;
   },
   mode(r) {
@@ -340,6 +412,32 @@ function termText(t) {
   return t === true ? "on" : t === false ? "off (the radio still reports a frequency)" : "not known yet";
 }
 let termDismissed = false;
+// On-air indicator. While the radio transmits, the Who Is Talking panel
+// gets a red edge. Once your voice actually reaches the app (the network
+// part works), a green "Network OK" line says where it's going. If the
+// radio transmits but nothing arrives, an amber line says what to check
+// (usually TO is a plain CQCQCQ instead of a Gateway CQ).
+let txSince = 0;
+function renderOnAir() {
+  const r = status.radio, f = status.reflector;
+  const card = $("now"), net = $("now-net");
+  const toRefl = (ur) => { ur = (ur || "").trim(); return !ur || ur === "CQCQCQ" || ur.startsWith("/") || /^(REF|XRF|XLX|DCS)/.test(ur); };
+  const voice = heard.some((h) => h.active && h.source === "radio" && toRefl(h.ur));
+  const tx = r.state === "connected" && (r.transmitting === true || voice);
+  card.classList.toggle("tx", tx);
+  if (!tx) { txSince = 0; net.hidden = true; net.className = "net-check"; return; }
+  if (!txSince) txSince = Date.now();
+  if (!voice && Date.now() - txSince < 1500) { net.hidden = true; return; }
+  net.hidden = false;
+  if (voice) {
+    net.className = "net-check ok";
+    net.textContent = status.test?.echo ? "Network OK · recording for the echo test"
+      : f.state === "linked" ? `Network OK · sending to ${f.name} ${f.module}` : "Network OK · but not linked to a reflector";
+  } else {
+    net.className = "net-check warn";
+    net.textContent = `No audio reaching the app · set the radio's TO to a Gateway CQ such as ${talkTo()}`;
+  }
+}
 function renderChips() {
   if (!status) return;
   const r = status.radio, f = status.reflector;
@@ -370,6 +468,7 @@ function renderChips() {
     }
   } else if (f.state === "linked") { ak = "warn"; av = "Not reaching the radio: press Connect"; }
   chip("chip-audio", ak, av);
+  renderOnAir();
 
   const busy = radioOn || r.state === "connecting";
   const btn = $("btn-connect-main");
@@ -494,11 +593,11 @@ function pickItem(name, module, desc, country) {
   const tag = name.startsWith("REF") ? '<span class="tag ref" aria-hidden="true">REF</span>' : '<span class="tag xrf" aria-hidden="true">' + esc(name.slice(0, 3)) + "</span>";
   const where = country === undefined ? "" : (country || "Unknown");
   const label = `${name}${module ? " " + module : ""}${where ? ", " + where : ""}${desc ? ", " + desc : ""}${sel ? ", selected" : ""}. Link`;
-  const favLabel = `${fav ? "Remove" : "Add"} ${name} ${module} ${fav ? "from" : "to"} favourites`;
+  const favLabel = `${fav ? "Remove" : "Add"} ${name} ${module} ${fav ? "from" : "to"} favorites`;
   return `<li class="${sel ? "sel" : ""}" data-name="${esc(name)}" data-module="${esc(module || "")}">
     <button type="button" class="pick" aria-label="${esc(label)}" ${sel ? 'aria-current="true"' : ""}>${tag}<span class="name">${esc(name)}${module ? " " + esc(module) : ""}</span>
     ${where ? `<span class="country ${country ? "" : "muted"}">${esc(where)}</span>` : ""}<span class="desc">${esc(desc || "")}</span></button>
-    ${module ? `<button type="button" class="star ${fav ? "on" : ""}" data-fav="${esc(key)}" title="Favourite" aria-label="${esc(favLabel)}" aria-pressed="${fav ? "true" : "false"}"><span aria-hidden="true">${fav ? "★" : "☆"}</span></button>` : ""}
+    ${module ? `<button type="button" class="star ${fav ? "on" : ""}" data-fav="${esc(key)}" title="Favorite" aria-label="${esc(favLabel)}" aria-pressed="${fav ? "true" : "false"}"><span aria-hidden="true">${fav ? "★" : "☆"}</span></button>` : ""}
   </li>`;
 }
 // The country has its own column in the full list; don't repeat it.
@@ -624,15 +723,15 @@ function renderFavPick() {
   const sel = $("fav-pick");
   const cur = selected ? `${selected.name} ${$("sel-module").value || selected.module}` : "";
   sel.innerHTML = favs.length
-    ? `<option value="">Choose a favourite…</option>` + favs.map((f) => `<option ${f === cur ? "selected" : ""}>${esc(f)}</option>`).join("")
+    ? `<option value="">Choose a favorite…</option>` + favs.map((f) => `<option ${f === cur ? "selected" : ""}>${esc(f)}</option>`).join("")
     : `<option value="">None yet: press ☆ next to a reflector to add it</option>`;
   sel.disabled = !favs.length;
   const star = $("sel-star");
   const on = !!cur && favs.includes(cur);
   star.textContent = on ? "★" : "☆";
   star.classList.toggle("on", on);
-  star.title = on ? "Remove from favourites" : "Add to favourites";
-  star.setAttribute("aria-label", (on ? "Remove " : "Add ") + cur + (on ? " from favourites" : " to favourites"));
+  star.title = on ? "Remove from favorites" : "Add to favorites";
+  star.setAttribute("aria-label", (on ? "Remove " : "Add ") + cur + (on ? " from favorites" : " to favorites"));
   star.setAttribute("aria-pressed", String(on));
   star.hidden = !selected;
 }
@@ -698,6 +797,10 @@ function fillForm() {
   form.auto_connect.checked = s.auto_connect;
   form.list_refresh_days.value = s.list_refresh_days;
   form.lookup_online.checked = s.lookup_online;
+  form.logger_enabled.checked = !!s.logger_enabled;
+  form.logger_host.value = s.logger_host ?? "127.0.0.1";
+  form.logger_port.value = s.logger_port ?? 2237;
+  form.logger_format.value = s.logger_format ?? "wsjtx";
 }
 function readForm() {
   return {
@@ -712,6 +815,10 @@ function readForm() {
     auto_connect: form.auto_connect.checked,
     list_refresh_days: parseInt(form.list_refresh_days.value || "0", 10),
     lookup_online: form.lookup_online.checked,
+    logger_enabled: form.logger_enabled.checked,
+    logger_host: form.logger_host.value.trim() || "127.0.0.1",
+    logger_port: parseInt(form.logger_port.value || "2237", 10),
+    logger_format: form.logger_format.value,
   };
 }
 async function saveForm() {
@@ -737,7 +844,7 @@ $("btn-connect").addEventListener("click", async () => {
   await saveForm();
   termDismissed = false;
   await call("connect_radio", {}, "settings-msg");
-  setMsg("settings-msg", "Connecting… The Listen page shows what to do next.");
+  setMsg("settings-msg", "Connecting… The Operate page shows what to do next.");
   setTimeout(() => showTab("listen"), 900);
 });
 $("btn-connect-main").addEventListener("click", async () => {
@@ -949,6 +1056,7 @@ let appVersion = "";
   const snap = await invoke("get_snapshot");
   appVersion = snap.app_version;
   $("about-version").textContent = appVersion ? "version " + appVersion : "";
+  $("brand-version").textContent = appVersion ? "v" + appVersion : "";
   status = snap.status;
   heard = snap.heard;
   renderStatus();
@@ -983,17 +1091,34 @@ let appVersion = "";
 
 // ---------- new version check (at most once a day) ----------
 let update = null;
-async function checkUpdate() {
+// Update check: GitHub's latest release, on start and every 6 hours.
+// A new version shows as a bar (until "Not now") and as a pill in the
+// header next to the version number (always, until updated).
+async function checkUpdate(force = false) {
   const last = Number(store.get("update-checked") || 0);
-  if (Date.now() - last < 24 * 3600 * 1000 && !store.get("update-found")) return;
-  store.set("update-checked", String(Date.now()));
-  try { update = await invoke("check_update"); } catch { update = null; }
+  if (!force && Date.now() - last < 6 * 3600 * 1000 && !store.get("update-found")) {
+    $("about-update").textContent = "You have the latest version (checked " + new Date(last).toLocaleString() + ").";
+    return;
+  }
+  $("about-update").textContent = "Checking for a new version…";
+  let failed = false;
+  try { update = await invoke("check_update"); } catch { update = null; failed = true; }
+  if (!failed) store.set("update-checked", String(Date.now()));
   store.set("update-found", update ? "1" : "");
-  if (!update || store.get("update-skip") === update.version) return;
+  const pill = $("update-pill");
+  pill.hidden = !update;
+  if (failed) { $("about-update").textContent = "Couldn't reach GitHub to check for a new version."; return; }
+  if (!update) { $("about-update").textContent = "You have the latest version."; return; }
+  pill.textContent = `Update: v${update.version}`;
+  $("about-update").textContent = `Version ${update.version} is available. Use the Update button at the top to get it.`;
+  if (store.get("update-skip") === update.version) return;
   $("update-version").textContent = update.version;
   $("update-bar").hidden = false;
   announce(`Version ${update.version} of the app is available.`);
 }
+setInterval(() => checkUpdate(), 6 * 3600 * 1000);
+$("btn-check-update").addEventListener("click", () => checkUpdate(true));
+$("update-pill").addEventListener("click", () => { if (update) invoke("open_release", { url: update.url }).catch(() => {}); });
 // About: links open in the browser through the app (project pages only).
 const PROJECT = "https://github.com/AlarmGuyPro/Icom9700_DStar_Tools/";
 for (const [id, path] of [["btn-project", ""], ["btn-licence", "blob/main/LICENSE"], ["btn-issues", "issues"]]) {

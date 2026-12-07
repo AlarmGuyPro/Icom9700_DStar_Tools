@@ -62,7 +62,7 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
           releaseBody: |
-            > **Free, experimental software. Use at your own risk.** Provided "as is" with no warranty of any kind. You are responsible for your station and for operating within your licence. Not affiliated with or supported by Icom. See the Disclaimer in the README and the GPL-3.0 licence.
+            > **Free, experimental software. Use at your own risk.** Provided "as is" with no warranty of any kind. You are responsible for your station and for operating within your license. Not affiliated with or supported by Icom. See the Disclaimer in the README and the GPL-3.0 license.
 
             ## Download
 

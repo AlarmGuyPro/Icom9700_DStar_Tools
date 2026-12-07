@@ -5,6 +5,7 @@
 
 pub mod crash;
 mod diag;
+mod logger;
 mod logs;
 mod settings;
 mod update;
@@ -143,6 +144,15 @@ fn save_settings(
             );
         }
     }
+    if s.logger_enabled
+        && s.logger_host != "localhost"
+        && s.logger_host.parse::<Ipv4Addr>().is_err()
+    {
+        return Err(format!(
+            "the logger address \"{}\" must be an IPv4 address, such as 127.0.0.1",
+            s.logger_host
+        ));
+    }
     settings::store_user(&s.radio_user)?;
     if let Some(p) = password.filter(|p| !p.is_empty()) {
         if s.remember_password {
@@ -260,6 +270,25 @@ async fn lookup_call(
     tokio::task::spawn_blocking(move || lookup.lookup(&callsign, online))
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn log_contact(state: State<'_, AppState>, contact: logger::Contact) -> Res<String> {
+    let s = state.settings.lock().unwrap().clone();
+    if !s.logger_enabled {
+        return Err("turn on sending to a logger on the Setup page first".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        logger::send(
+            &contact,
+            &s.callsign,
+            &s.logger_host,
+            s.logger_port,
+            &s.logger_format,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -600,6 +629,7 @@ pub fn run() {
             replay_last,
             set_echo,
             set_radio_to,
+            log_contact,
             lookup_call,
         ])
         .build(tauri::generate_context!());

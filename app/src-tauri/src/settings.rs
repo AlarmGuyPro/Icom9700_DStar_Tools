@@ -44,6 +44,13 @@ pub struct Settings {
     /// Look up where heard stations are (city, state) in public callsign
     /// databases. The country always comes from the callsign, offline.
     pub lookup_online: bool,
+    /// Send contacts to a logging program over UDP (the Log button).
+    pub logger_enabled: bool,
+    /// The logger's IPv4 address (127.0.0.1 when it runs on this computer).
+    pub logger_host: String,
+    pub logger_port: u16,
+    /// "wsjtx" (WSJT-X Logged ADIF message) or "adif" (plain ADIF record).
+    pub logger_format: String,
 }
 
 impl Default for Settings {
@@ -63,6 +70,10 @@ impl Default for Settings {
             favourites: vec![],
             restore_mode: None,
             lookup_online: true,
+            logger_enabled: false,
+            logger_host: "127.0.0.1".into(),
+            logger_port: 2237,
+            logger_format: "wsjtx".into(),
         }
     }
 }
@@ -119,6 +130,10 @@ impl Settings {
             self.local_module = 'B';
         }
         self.firmware = self.firmware.trim().to_string();
+        self.logger_host = self.logger_host.trim().to_string();
+        if self.logger_format != "adif" {
+            self.logger_format = "wsjtx".into();
+        }
     }
 }
 

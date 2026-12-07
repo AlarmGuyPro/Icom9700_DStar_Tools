@@ -27,7 +27,9 @@ use crate::net::local_ipv4_toward;
 use crate::playout::{Playout, PlayoutStats};
 use crate::streams::StreamEvent;
 
-const POLL_PERIOD: Duration = Duration::from_secs(2);
+/// How often the radio is asked for its state. Once a second, so the
+/// on-air indicator follows the PTT closely.
+const POLL_PERIOD: Duration = Duration::from_secs(1);
 const HEARD_KEEP: usize = 200;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
@@ -576,7 +578,12 @@ impl State {
                         }
                     }
                 }
-                Reply::Transmitting(tx) => st.transmitting = Some(tx),
+                Reply::Transmitting(tx) => {
+                    if st.transmitting != Some(tx) {
+                        st.transmitting = Some(tx);
+                        self.dirty = true;
+                    }
+                }
                 Reply::Ng if self.setting_reads_pending > 0 => {
                     // One of the read-only probes was refused; that is fine.
                     self.setting_reads_pending -= 1;
@@ -676,11 +683,11 @@ impl State {
         // Once it looks like Terminal Mode, still ask now and then, to see
         // when the radio leaves it.
         self.polls = self.polls.wrapping_add(1);
-        if self.ask_freq || self.polls % 10 == 0 {
+        if self.ask_freq || self.polls % 20 == 0 {
             r.send_civ(self.civ_addr, &[civ::CMD_READ_FREQ]).await;
         }
         // Keep the TO call sign current; it changes on the radio.
-        if self.polls % 10 == 5 {
+        if self.polls % 20 == 5 {
             r.send_civ(self.civ_addr, &[0x1F, 0x01]).await;
         }
         r.send_civ(self.civ_addr, &[civ::CMD_READ_MODE]).await;
@@ -694,6 +701,9 @@ impl State {
         }
         match ev {
             G3Event::Presence { callsign, .. } => {
+                // The radio checks in as you key up: show it on air now,
+                // before the next status poll confirms it.
+                self.status.radio.transmitting = Some(true);
                 self.status.gateway.radio_registered = true;
                 self.status.radio.terminal_mode = Some(true);
                 self.status.gateway.radio_call = Some(trim(callsign));
